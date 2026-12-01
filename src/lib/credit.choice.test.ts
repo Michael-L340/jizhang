@@ -219,3 +219,19 @@ describe('长按「已经付过了」：直接抹掉，不扣任何账户（用�
     expect(b.rows.find((x) => x.tx.id === NOV24.id)!.settledBy).toBe(r.id)
   })
 })
+
+describe('到期以后就不单独标了（用户 2026-12-01：「如果时间到了，自动归为正常的已经付过了」）', () => {
+  it('12/1 点了「已经付过了」的那单：12/8 当天还在「已经付过了」里，12/9 起和正常还清的一样退场', () => {
+    // 变异：逾期的结清了也列着 → 12/9 还挂在面板上，红
+    const a = tx({ date: TODAY, type: 'adjust', amount: 2080, account_id: hb.id, category_id: null, note: '已经付过了', settles: [NOV24.id] })
+    const txs = [...BASE, a]
+    const on8 = creditBill(txs, hb, '2026-12-08')
+    expect(on8.rows.find((x) => x.tx.id === NOV24.id)!.settledBy).toBe(a.id)
+    const on9 = creditBill(txs, hb, '2026-12-09')
+    expect([...on9.rows, ...on9.upcoming].some((x) => x.tx.id === NOV24.id)).toBe(false)
+    // 和正常还清的一样：同一期别的单还清了也是这样退场
+    const r = repay('2026-12-05', 638 + 2112)
+    const on9b = creditBill([...txs, r], hb, '2026-12-09')
+    expect(on9b.rows.some((x) => x.due.date === '2026-12-08')).toBe(on9b.rows.some((x) => x.due.date === '2026-12-08' && x.paid < x.due.amount))
+  })
+})
