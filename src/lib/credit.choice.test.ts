@@ -170,3 +170,31 @@ describe('长按「已经付过了」：补记一笔只还这一单的还款', (
     expect(row.settledBy).toBeNull()
   })
 })
+
+describe('长按「已经付过了」：直接抹掉，不扣任何账户（用户 2026-12-01 改选的）', () => {
+  // 白条上的一条校准，指名结清这一单
+  const paidOff = (orderId: string | null, cents: number) =>
+    tx({ date: TODAY, type: 'adjust', amount: cents, account_id: hb.id, category_id: null, note: '已经付过了', settles: orderId ? [orderId] : null })
+  it('12/1 那单点了「已经付过了」：本期照样列着、算已还清，标是这条记录；别的单一分没动；银行没扣', () => {
+    // 变异：校准不认 settles → 钱按往前顶给了最早的洗衣粉那期，12/1 那单照样欠着，红
+    const a = paidOff(DEC1.id, 2240)
+    const txs = [...BASE, a]
+    const b = creditBill(txs, hb, TODAY)
+    const row = b.rows.find((x) => x.tx.id === DEC1.id)!
+    expect(row.paid).toBe(2240)
+    expect(row.settledBy).toBe(a.id)
+    expect(b.rows.filter((x) => x.tx.id !== DEC1.id).every((x) => x.paid === 0)).toBe(true)
+    expect(balances(txs, ACCS)[boc.id]).toBe(balances(BASE, ACCS)[boc.id])
+    owedOk(txs)
+  })
+  it('分期的一期点了：不指名，钱从最早没还的那期往后顶，账照样对得上', () => {
+    const txs = [...BASE, paidOff(null, 2112)]
+    expect(creditBill(txs, hb, TODAY).paid).toBe(2112)
+    owedOk(txs)
+  })
+  it('还款差额那种校准（settles 存的是还款 id）不会被当成结清', () => {
+    const r = repay(TODAY, 4000, [NOV24.id])
+    const b = creditBill([...BASE, r, diff(r.id, 320)], hb, TODAY)
+    expect(b.rows.find((x) => x.tx.id === NOV24.id)!.settledBy).toBe(r.id)
+  })
+})

@@ -654,6 +654,8 @@ export function installmentPlan(
 /**
  * 已经被某笔还款「勾选结清」的支出 id。
  * settles 挂在还款那一侧，所以删掉还款记录，这里自然就不再包含它了。
+ * 2026-12-01 起白条上的校准也能结清（长按「已经付过了」：不扣任何账户，记一条校准指名结清这一单，用户选的）。
+ * 「还款差额」那种校准的 settles 存的是还款 id，不是这个白条上的支出，onAcc 那道自然挡掉。
  */
 export function settledIds(txs: Transaction[], ignoreRepayId?: string, accId?: string): Set<string> {
   const out = new Set<string>()
@@ -662,7 +664,7 @@ export function settledIds(txs: Transaction[], ignoreRepayId?: string, accId?: s
   const onAcc = accId ? new Set(txs.filter((t) => t.type === 'expense' && t.account_id === accId).map((t) => t.id)) : null
   for (const t of txs) {
     if (!t.settles || t.id === ignoreRepayId) continue
-    if (accId && !(t.type === 'transfer' && t.to_account_id === accId)) continue
+    if (accId && !((t.type === 'transfer' && t.to_account_id === accId) || (t.type === 'adjust' && t.account_id === accId))) continue
     for (const id of t.settles) if (!onAcc || onAcc.has(id)) out.add(id)
   }
   return out
@@ -815,7 +817,8 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   // 哪一单被哪笔还款结清了（同一单被两笔指名时认先记的那笔，和 settledIds 一样只认还进这个白条的转账）
   const settledByOf = new Map<string, string>()
   for (const t of txs) {
-    if (t.type !== 'transfer' || t.to_account_id !== acc.id || t.id === ignoreRepayId) continue
+    const payer = (t.type === 'transfer' && t.to_account_id === acc.id) || (t.type === 'adjust' && t.account_id === acc.id)
+    if (!payer || t.id === ignoreRepayId) continue
     for (const id of t.settles ?? []) if (amountOf.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
   }
   const repayDates: string[] = []
@@ -841,6 +844,12 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     // 否则账户标题的「欠 ¥X」和面板的「本期该还」对不上
     // 挂在还款上的差额已经并进那笔还款了（改那笔还款时连它一起当不存在）
     if (repayDiffOf(t, acc, repayIds)) continue
+    // 「已经付过了」那种校准：指名结清了这个白条上的单，和还款一样先抵掉它们，剩下的才进池子
+    if (t.type === 'adjust' && t.account_id === acc.id && t.settles?.some((id) => amountOf.has(id))) {
+      const allocated = t.settles.reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
+      pool += Math.max(0, t.amount - allocated)
+      continue
+    }
     if (t.account_id === acc.id && (t.type === 'income' || (t.type === 'adjust' && t.amount > 0))) {
       pool += t.amount
       continue
