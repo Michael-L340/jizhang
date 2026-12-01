@@ -130,3 +130,43 @@ describe('存取', () => {
     expect(src).toContain('editing.date === date && editing.account_id === accountId ? (editing.due_shift ?? null) : null')
   })
 })
+
+describe('长按「已经付过了」：补记一笔只还这一单的还款', () => {
+  it('12/1 那单已经付过了：本期照样列着它、算已还清、标是哪笔还款，不再提醒；「已还」多了这一笔', () => {
+    // 变异：结清了的单照旧整单不列 → 找不到这一行，红
+    const r = repay(TODAY, 2240, [DEC1.id])
+    const before = creditBill(BASE, hb, TODAY)
+    const b = creditBill([...BASE, r], hb, TODAY)
+    const row = b.rows.find((x) => x.tx.id === DEC1.id)!
+    expect(row.paid).toBe(2240)
+    expect(row.settledBy).toBe(r.id)
+    expect(row.afterRepay).toBe(false)
+    expect(b.total).toBe(before.total)
+    expect(b.paid).toBe(before.paid + 2240)
+    expect(b.left).toBe(before.left - 2240)
+    owedOk([...BASE, r])
+  })
+  it('填的比欠的少（红包抵了几块）：差额记校准，这单照样整单还清，别的单一分没动', () => {
+    const r = repay(TODAY, 2000, [DEC1.id])
+    const txs = [...BASE, r, diff(r.id, 240)]
+    const b = creditBill(txs, hb, TODAY)
+    expect(b.rows.find((x) => x.tx.id === DEC1.id)!.paid).toBe(2240)
+    expect(b.paid).toBe(2240)
+    expect(b.prepaid).toBe(0)
+    owedOk(txs)
+  })
+  it('往后那期的单结清了照旧不列（逾期、往后都一样，只有本期的露面）', () => {
+    // 变异：结清了的往后几期也列出来 → upcoming 里冒出来，红
+    const later = { ...DEC1, due_shift: 1 }
+    const r = repay(TODAY, 2240, [DEC1.id])
+    const b = creditBill([...BASE.filter((t) => t.id !== DEC1.id), later, r], hb, TODAY)
+    expect([...b.rows, ...b.upcoming].some((x) => x.tx.id === DEC1.id)).toBe(false)
+    owedOk([...BASE.filter((t) => t.id !== DEC1.id), later, r])
+  })
+  it('改这笔还款时它结清的那单回到没还（和删了再看一样）', () => {
+    const r = repay(TODAY, 2240, [DEC1.id])
+    const row = creditBill([...BASE, r], hb, TODAY, r.id).rows.find((x) => x.tx.id === DEC1.id)!
+    expect(row.paid).toBe(0)
+    expect(row.settledBy).toBeNull()
+  })
+})

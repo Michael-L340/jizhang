@@ -759,6 +759,11 @@ export interface BillRow {
    * 逻辑不改（改了要引入账单日，那是另一个数据），只把这种行标出来让人自己判断。
    */
   afterRepay: boolean
+  /**
+   * 被哪笔还款勾选结清的（那笔还款的 id）。2026-12-01 起本期里被结清的单照样列着、算已还清
+   * （长按「已经付过了」之后要看得见它变绿、能撤销）；逾期的、往后的结清了照旧不列。
+   */
+  settledBy: string | null
 }
 
 export interface CreditBill {
@@ -806,7 +811,13 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   // 本期窗口的起点，只用来判 afterRepay：上一个还款日之后、本期到期日之前的还款才算数
   const prevDue = dueDate === null || acc.repay_day === null ? null : dayInMonth(shiftMonth(monthOf(dueDate), -1), acc.repay_day)
 
-  const flat: { tx: Transaction; due: Installment; selectable: boolean }[] = []
+  const flat: { tx: Transaction; due: Installment; selectable: boolean; settledBy: string | null }[] = []
+  // 哪一单被哪笔还款结清了（同一单被两笔指名时认先记的那笔，和 settledIds 一样只认还进这个白条的转账）
+  const settledByOf = new Map<string, string>()
+  for (const t of txs) {
+    if (t.type !== 'transfer' || t.to_account_id !== acc.id || t.id === ignoreRepayId) continue
+    for (const id of t.settles ?? []) if (amountOf.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
+  }
   const repayDates: string[] = []
   // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
   // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
@@ -834,12 +845,13 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
       pool += t.amount
       continue
     }
-    if (t.type !== 'expense' || t.account_id !== acc.id || settled.has(t.id)) continue
+    if (t.type !== 'expense' || t.account_id !== acc.id) continue
     const selectable = Math.max(1, t.installments ?? 1) === 1
+    const settledBy = settled.has(t.id) ? (settledByOf.get(t.id) ?? null) : null
     // 到期日先定死（只看原始流水），再去做还款往前顶，两步不互相咬
     // ignoreRepayId 也要传进去：点一笔还款进去改勾选时，看到的必须是「当它不存在」的账单，
     // 到期日同样得当它不存在——否则「改」和「删了再看」两条路会给出不同的排期
-    for (const due of installmentPlan(t, acc.repay_day, deferOf(t, acc, txs, ignoreRepayId))) flat.push({ tx: t, due, selectable })
+    for (const due of installmentPlan(t, acc.repay_day, deferOf(t, acc, txs, ignoreRepayId))) flat.push({ tx: t, due, selectable, settledBy })
   }
 
   // 到期日从早到晚排队，同一天按下单先后。往前顶就是按这个顺序发钱
@@ -855,8 +867,9 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   const rows: BillRow[] = []
   const upcoming: BillRow[] = []
   for (const f of flat) {
-    const paid = Math.min(pool, f.due.amount)
-    pool -= paid
+    // 结清了的单整单算还清，不从池子里拿钱（结清优先于往前顶）
+    const paid = f.settledBy ? f.due.amount : Math.min(pool, f.due.amount)
+    if (!f.settledBy) pool -= paid
     const state: DueState =
       dueDate === null
         ? f.due.date <= todayStr
@@ -869,8 +882,10 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
             : 'upcoming'
     // 只对有还款日的账户判：先用后付逐笔扣，没有「账单周期」这回事
     // 用户已经定过「算本期 / 算下期」的不再提醒
-    const afterRepay = state !== 'upcoming' && f.due.seq === 1 && f.tx.due_shift == null && repayDates.some((d) => d < f.tx.date)
+    const afterRepay = state !== 'upcoming' && !f.settledBy && f.due.seq === 1 && f.tx.due_shift == null && repayDates.some((d) => d < f.tx.date)
     const row: BillRow = { ...f, state, paid, afterRepay }
+    // 结清了的只在本期露面（看得见、能撤销）；逾期、往后的结清了照旧不列，和以前一样
+    if (f.settledBy && state !== 'current') continue
     if (state === 'upcoming') upcoming.push(row)
     // 逾期但已经还完的不再列出来，否则拖过一年账单里会堆着十二行早就还清的历史。
     // 本期那一行还完了照样留着，「本期该还 6.66 / 已还 6.66」要看得见才知道自己没漏还
