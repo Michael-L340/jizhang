@@ -274,3 +274,68 @@ describe('别处不能把「第几期」抹掉', () => {
     expect(src).toContain("type === 'adjust' && editing?.type === 'adjust' && editing.account_id === accountId ? (editing.installments ?? null) : null")
   })
 })
+
+describe('v1.5.9 同一期点了好几次留下的记录（2026-12-01 发布前审查抓到的）', () => {
+  const legacy = (amount: number, k: number, n = 3) =>
+    tx({ date: TODAY, type: 'adjust', amount, account_id: hb.id, category_id: null, note: `已经付过了 · 11/8 经常生活开支 · 日用百货 · 洗衣粉 第 ${k}/${n} 期`, settles: [SOAP.id] })
+  const others = (txs: Transaction[]) => {
+    const b = creditBill(txs, hb, TODAY)
+    return [...b.rows, ...b.upcoming].filter((x) => x.tx.id !== SOAP.id).map((x) => `${x.tx.id}#${x.due.seq}=${x.paid}`)
+  }
+  it('点了两次第 3/3 期：钱只在洗衣粉这一单里（第 3 期 + 最早那期），晚饭和别的单一分不动', () => {
+    // 变异：多出来的钱回整个白条的池子 → 晚饭被抵，红
+    const txs = [...BASE, legacy(639, 3), legacy(639, 3)]
+    expect(others(txs)).toEqual(others(BASE))
+    const b = creditBill(txs, hb, TODAY)
+    const soap = [...b.rows, ...b.upcoming].filter((x) => x.tx.id === SOAP.id).map((x) => [x.due.seq, x.paid])
+    // 第 3 期 6.39 付满；第二条 6.39 落到第 1 期（6.38）付满，多出的 1 分补到第 2 期——只在这一单里
+    expect(soap).toEqual([[1, 638], [2, 1], [3, 639]])
+    owedOk(txs)
+  })
+  it('点了三次：洗衣粉三期都付满，别的单一分不动', () => {
+    const txs = [...BASE, legacy(638, 3), legacy(638, 3), legacy(639, 3)]
+    expect(others(txs)).toEqual(others(BASE))
+    const b = creditBill(txs, hb, TODAY)
+    expect([...b.rows, ...b.upcoming].filter((x) => x.tx.id === SOAP.id).every((x) => x.paid === x.due.amount)).toBe(true)
+    owedOk(txs)
+  })
+  it('长按撤销其中一期：这一期上挂着的旧记录一起列出来（撤销删的就是它们）', () => {
+    const a = legacy(639, 3)
+    const c = legacy(639, 3)
+    const b = creditBill([...BASE, a, c], hb, TODAY)
+    const first = [...b.rows, ...b.upcoming].find((x) => x.tx.id === SOAP.id && x.due.seq === 1)!
+    expect(first.settledBy).toBe(c.id)
+    expect(first.marks).toContain(c.id)
+  })
+})
+
+describe('改一笔还款的时候不能点「已经付过了」（2026-12-01 发布前审查抓到的：那时的账单当那笔还款不存在，按它记会多抹钱）', () => {
+  it('长按、行上的按钮都挡住；记的金额按真实的账单重算', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../pages/Accounts.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('if (!credit || editingRepay) return')
+    expect(src).toContain('const real = creditBill(txs, credit, today0)')
+    expect(src).toMatch(/p\.fired = false\n\s+\/\/[^\n]*\n\s+if \(editingRepay\) return/)
+    expect(src).toContain('{r.afterRepay && !editingRepay ? (')
+  })
+})
+
+describe('旧记录重复点的那几条：只补这一单的缺口，排在往前顶之后，不挤动任何还款', () => {
+  it('有一笔没指名的还款顶到了洗衣粉第 1 期和沙发：多出来那条只补洗衣粉自己的缺口，沙发、晚饭一分不变', () => {
+    // 变异：重复的那条先补缺口再往前顶 / 当成最早那期的标 → 洗衣粉第 1 期不再拿还款，那 ¥6.38 挤到沙发上，红
+    const R = repay('2026-12-05', 1000)
+    const legacy = (k: number) => tx({ date: TODAY, type: 'adjust', amount: 638, account_id: hb.id, category_id: null, note: `已经付过了 · 11/8 经常生活开支 · 日用百货 · 洗衣粉 第 ${k}/3 期`, settles: [SOAP.id] })
+    const once = [...BASE, R, legacy(2)]
+    const twice = [...once, legacy(2)]
+    const pick = (txs: Transaction[]) => {
+      const b = creditBill(txs, hb, TODAY)
+      return new Map([...b.rows, ...b.upcoming].map((x) => [`${x.tx === SOAP ? 'SOAP' : x.tx.id}#${x.due.seq}`, x.paid]))
+    }
+    const a = pick(once)
+    const b = pick(twice)
+    for (const [k, v] of a) if (!k.startsWith('SOAP')) expect(b.get(k)).toBe(v)
+    // 洗衣粉：第 1 期照旧被那笔还款顶满，第 2 期是点的那期，多出来那条补第 3 期的缺口
+    expect([b.get('SOAP#1'), b.get('SOAP#2'), b.get('SOAP#3')]).toEqual([638, 638, 638])
+    owedOk(twice)
+  })
+})

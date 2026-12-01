@@ -337,7 +337,7 @@ export function Accounts() {
    */
   async function setDueShift(r: BillRow, v: 0 | 1 | null) {
     const raw = txs.find((t) => t.id === r.tx.id)
-    if (!raw) return
+    if (!raw || editingRepay) return
     const before = raw.due_shift ?? null
     setBusy(true)
     const ok = await editTx({ ...raw, due_shift: v })
@@ -362,6 +362,8 @@ export function Accounts() {
     const p = press.current
     if (p.timer) window.clearTimeout(p.timer)
     p.fired = false
+    // 改一笔还款时只用来改勾选：不弹「已经付过了 / 算下一期」（那时的账单当那笔还款不存在，按它记会算错钱）
+    if (editingRepay) return
     p.x = e.clientX
     p.y = e.clientY
     p.timer = window.setTimeout(() => {
@@ -390,8 +392,13 @@ export function Accounts() {
   async function markPaid(r: BillRow) {
     const credit = creditTarget2
     setMenuRow(null)
-    const owe = Math.max(0, r.due.amount - r.paid)
-    if (!credit || owe <= 0) return
+    // 改一笔还款时面板是「当那笔还款不存在」算的（ignoreRepayId），行上的「已还」偏少，按它记会多抹钱、把别的单挤动
+    // （2026-12-01 发布前审查抓到的）。改还款时界面上本来就不给这两个入口，这里再按真实的账单重算一遍还欠多少
+    if (!credit || editingRepay) return
+    const real = creditBill(txs, credit, today0)
+    const now = [...real.rows, ...real.upcoming].find((x) => keyOf(x) === keyOf(r))
+    const owe = now ? Math.max(0, now.due.amount - now.paid) : 0
+    if (owe <= 0) return
     const { title } = planTitle(r.tx.category_id, r.tx.note)
     const t: Transaction = {
       id: newId(),
@@ -414,8 +421,14 @@ export function Accounts() {
     if (!ok) return
     setPicked(new Set([...picked].filter((k) => k !== keyOf(r))))
     setRepayInput(null)
+    const wasPicked = picked.has(keyOf(r))
     showToast(`划到「已经付过了」，欠款少了 ¥${fmtYuan(owe)}`, async () => {
-      if (await removeTx(t.id)) showToast('撤销了')
+      if (await removeTx(t.id)) {
+        // 撤销 = 回到点之前：原来勾着的照样勾上
+        if (wasPicked) setPicked((prev) => new Set(prev).add(keyOf(r)))
+        setRepayInput(null)
+        showToast('撤销了')
+      }
     })
   }
   /** 撤销「已经付过了」：那笔还款只结清了这一单就整笔删掉（连差额），结清了好几单就去改那笔还款的勾选 */
@@ -669,7 +682,7 @@ export function Accounts() {
           <span className={`num text-sm shrink-0 ${ahead || r.paid >= r.due.amount ? 'text-muted font-medium' : 'font-medium'}`}>¥{fmtYuan(r.due.amount)}</span>
         </button>
         {/* 平台有账单周期，App 不知道那个截止日。本期还过款之后才下的单，行上直接给两个按钮让用户定 */}
-        {r.afterRepay ? (
+        {r.afterRepay && !editingRepay ? (
           <div className="pl-[58px] pr-1 pb-2 -mt-1">
             <div className="text-[11px] text-adjust mb-1.5">本期已还过款，这笔可能算下期，你定：</div>
             <div className="flex flex-wrap items-center gap-1.5">

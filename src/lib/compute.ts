@@ -743,19 +743,20 @@ export function repayDiffOf(t: Transaction, acc: Account, repayIds: ReadonlySet<
  * 那一期原来从池子里分到的照旧，所以别的每一行的「已还」一分不变（credit.mark.test.ts 拿随机乱账守着）。
  *
  * 旧版本留下的（2026-12-01 当天的 v1.5.8 / v1.5.9）：没写第几期的，一次还清的单就是第 1 期；
- * 分期的按备注里自己写的「第 k/n 期」认，认不出来就给这一单最早那期没打标的。连单都没指名的（v1.5.8 的分期）
- * 认不出来，就是一条普通校准（往前顶）——这种要修数据。
+ * 分期的按备注里自己写的「第 k/n 期」认（exact = false）。v1.5.9 那版点了不落在点的那期，同一期常被点了好几次，
+ * 留下几条备注一模一样的：creditBill 让后来的那几条落到这一单别的还没打标的期上，钱只在这一单里，不跑到别的单上。
+ * 连单都没指名的（v1.5.8 的分期）认不出来，就是一条普通校准（往前顶）——这种要修数据。
  * 「还款差额」那种校准的 settles 存的是还款 id、不是这个白条上的支出，不是标。
  */
-export function markOf(t: Transaction, acc: Account, orders: ReadonlyMap<string, Transaction>): { order: Transaction; seq: number | null } | null {
+export function markOf(t: Transaction, acc: Account, orders: ReadonlyMap<string, Transaction>): { order: Transaction; seq: number | null; exact: boolean } | null {
   if (t.type !== 'adjust' || t.account_id !== acc.id || t.settles?.length !== 1) return null
   const order = orders.get(t.settles[0])
   if (!order) return null
   const of = Math.max(1, order.installments ?? 1)
-  if (t.installments != null) return { order, seq: t.installments }
-  if (of === 1) return { order, seq: 1 }
+  if (t.installments != null) return { order, seq: t.installments, exact: true }
+  if (of === 1) return { order, seq: 1, exact: true }
   const m = /第 (\d+)\/(\d+) 期$/.exec(t.note ?? '')
-  return { order, seq: m && Number(m[2]) === of ? Number(m[1]) : null }
+  return { order, seq: m && Number(m[2]) === of ? Number(m[1]) : null, exact: false }
 }
 
 /** 一期相对「本期」的位置 */
@@ -844,7 +845,7 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     for (const id of t.settles ?? []) if (settled.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
   }
   /** 「已经付过了」的标，等排好期再落到具体那一期上 */
-  const marks: { t: Transaction; order: Transaction; seq: number | null }[] = []
+  const marks: { t: Transaction; order: Transaction; seq: number | null; exact: boolean }[] = []
   const repayDates: string[] = []
   // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
   // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
@@ -899,17 +900,33 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
 
   const rows: BillRow[] = []
   const upcoming: BillRow[] = []
-  // 把「已经付过了」的标落到具体那一期：写了第几期的就是那一期；旧记录没写的，给这一单最早那期没打标的
+  // 把「已经付过了」的标落到具体那一期。写了第几期的（新记录）就是那一期；旧记录按备注认，
+  // 那一期已经被前一条占了（v1.5.9 同一期点了好几次），重复的那几条不当标，只在这一单里补缺口（spare）
   const keyOf = (id: string, seq: number) => `${id}#${seq}`
   const flatKeys = new Set(flat.map((f) => keyOf(f.tx.id, f.due.seq)))
   const markOn = new Map<string, { cents: number; ids: string[] }>()
+  /** 标的钱给满那一期还多出来的（旧版本重复点出来的）：只留在它自己那一单里，补这一单还没付满的期 */
+  const spare = new Map<string, { cents: number; ids: string[] }>()
+  const addSpare = (orderId: string, cents: number, ids: string[]) => {
+    const o = spare.get(orderId) ?? { cents: 0, ids: [] }
+    o.cents += cents
+    o.ids.push(...ids)
+    spare.set(orderId, o)
+  }
   marks.sort((a, b) => (a.t.created_at < b.t.created_at ? -1 : a.t.created_at > b.t.created_at ? 1 : a.t.id < b.t.id ? -1 : 1))
   for (const m of marks) {
-    const seq = m.seq ?? flat.find((f) => f.tx.id === m.order.id && !markOn.has(keyOf(f.tx.id, f.due.seq)))?.due.seq ?? null
-    const key = seq === null ? null : keyOf(m.order.id, seq)
-    // 对不上任何一期（单被改成了别的期数、或者被整单结清了），钱就当普通校准往前顶，账照样对得上
-    if (!key || !flatKeys.has(key) || settled.has(m.order.id)) {
+    const ofOrder = flat.filter((f) => f.tx.id === m.order.id)
+    const wanted = m.seq === null ? null : keyOf(m.order.id, m.seq)
+    // 旧记录：备注里那一期没被占才算它的标；占了（重复点的）或认不出来，key 为空 → 下面进 spare
+    const key = m.exact || (wanted && !markOn.has(wanted)) ? wanted : null
+    // 被还款勾选整单结清了的单：标的钱当普通校准往前顶（那一单已经算还清，账照样对得上）
+    if (settled.has(m.order.id) || !ofOrder.length) {
       pool += Math.max(0, m.t.amount)
+      continue
+    }
+    // 对不上任何一期（单被改成了别的期数、旧记录重复点的），钱留在这一单里补没付满的期
+    if (!key || !flatKeys.has(key)) {
+      addSpare(m.order.id, Math.max(0, m.t.amount), [m.t.id])
       continue
     }
     const o = markOn.get(key) ?? { cents: 0, ids: [] }
@@ -917,23 +934,59 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     o.ids.push(m.t.id)
     markOn.set(key, o)
   }
-  // 标的钱先给那一期，最多给满这一期；多出来的（旧版本重复点出来的）回池子
+  // 标的钱先给那一期，最多给满这一期；多出来的留在这一单里
   for (const f of flat) {
     const o = markOn.get(keyOf(f.tx.id, f.due.seq))
     if (o && o.cents > f.due.amount) {
-      pool += o.cents - f.due.amount
+      addSpare(f.tx.id, o.cents - f.due.amount, o.ids)
       o.cents = f.due.amount
     }
   }
 
-  for (const f0 of flat) {
-    const mk = markOn.get(keyOf(f0.tx.id, f0.due.seq))
-    // 结清了的单整单算还清，不从池子里拿钱（结清优先于往前顶）
+  // 第一遍：每一期先拿自己的标，再按老规矩从池子里往前顶，最后这一单多出来的标补缺口（先让往前顶的照旧分，
+  // 补缺口不会把原来分到这一期的还款挤出去）
+  const paidOf: number[] = []
+  const marksOf: string[][] = []
+  /** 这一期显示「已经付过了 · 哪天」用哪一条：打在它身上的最近那条，没有就是补缺口的旧记录里最近那条 */
+  const byOf: (string | null)[] = []
+  for (const [i, f] of flat.entries()) {
+    const mk = markOn.get(keyOf(f.tx.id, f.due.seq))
     const pre = Math.max(0, mk?.cents ?? 0)
-    const paid = f0.settledBy ? f0.due.amount : pre + Math.min(pool, f0.due.amount - pre)
-    if (!f0.settledBy) pool -= paid - pre
+    marksOf[i] = mk?.ids ?? []
+    byOf[i] = mk?.ids.at(-1) ?? null
+    // 结清了的单整单算还清，不从池子里拿钱（结清优先于往前顶）
+    if (f.settledBy) {
+      paidOf[i] = f.due.amount
+      continue
+    }
+    const share = Math.min(pool, f.due.amount - pre)
+    pool -= share
+    let paid = pre + share
+    const sp = spare.get(f.tx.id)
+    const fill = sp ? Math.min(sp.cents, f.due.amount - paid) : 0
+    if (sp && fill > 0) {
+      sp.cents -= fill
+      paid += fill
+      marksOf[i] = [...marksOf[i], ...sp.ids.filter((id) => !marksOf[i].includes(id))]
+      byOf[i] = byOf[i] ?? sp.ids.at(-1) ?? null
+    }
+    paidOf[i] = paid
+  }
+  // 第二遍：这一单全付满了还剩的标（极少见），只好当没指名的还款往前顶，账才对得上
+  let rest = [...spare.values()].reduce((x, o) => x + o.cents, 0)
+  for (const [i, f] of flat.entries()) {
+    if (rest <= 0) break
+    if (f.settledBy || paidOf[i] >= f.due.amount) continue
+    const g = Math.min(rest, f.due.amount - paidOf[i])
+    paidOf[i] += g
+    rest -= g
+  }
+
+  for (const [i, f0] of flat.entries()) {
+    const paid = paidOf[i]
+    const mk = marksOf[i]
     // 这一期被「已经付过了」的标补满了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
-    const f = { ...f0, settledBy: f0.settledBy ?? (mk && pre > 0 && paid >= f0.due.amount ? mk.ids[0] : null), marks: mk?.ids ?? [] }
+    const f = { ...f0, settledBy: f0.settledBy ?? (byOf[i] && paid >= f0.due.amount ? byOf[i] : null), marks: mk }
     const state: DueState =
       dueDate === null
         ? f.due.date <= todayStr

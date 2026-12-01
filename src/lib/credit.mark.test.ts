@@ -93,6 +93,14 @@ function makeLedger(seed: number) {
     txs.push(rep)
     if (diff) txs.push(base({ date, type: 'adjust', amount: want - rep.amount, account_id: acc.id, settles: [rep.id], note: '还款差额' }))
   }
+  // v1.5.9 留下的旧标：指名了单、没写第几期、备注里写着「第 k/n 期」，有时同一期点了好几次
+  for (const o of orders.filter((x) => x.installments && r() < 0.3)) {
+    const n = o.installments!
+    const k = int(1, n)
+    for (let j = 0; j < int(1, 3); j++) {
+      txs.push(base({ date: addDays(START, int(100, 160)), type: 'adjust', amount: Math.floor(o.amount / n) + (k === n ? o.amount % n : 0), settles: [o.id], note: `已经付过了 · 11/8 某某 第 ${k}/${n} 期` }))
+    }
+  }
   // 白条上的退款、往上校准（都当没指名的还款往前顶）
   if (r() < 0.3) txs.push(base({ date: addDays(START, int(0, 160)), type: 'income', amount: int(100, 5000), category_id: 'c' }))
   if (r() < 0.3) txs.push(base({ date: addDays(START, int(0, 160)), type: 'adjust', amount: int(100, 5000), note: '核对待还' }))
