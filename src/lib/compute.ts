@@ -806,10 +806,12 @@ export interface CreditBill {
 export function creditBill(book: Transaction[], acc: Account, todayStr: string, ignoreRepayId?: string): CreditBill {
   // 进阶分析传进来的是 outerBook（抵消的已经换成另一边的负数），账单要原始流水：白条上的退款照旧当还款
   const txs = book.some((t) => rawFlow(t) !== t) ? book.map(rawFlow) : book
-  const settled = settledIds(txs, ignoreRepayId, acc.id)
   const dueDate = currentDueDate(todayStr, acc.repay_day)
   // 结清金额只算这个白条上的支出（同上）
   const amountOf = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t.amount]))
+  const isInst = (id: string) => Math.max(1, txs.find((t) => t.id === id)?.installments ?? 1) > 1
+  // 整单结清只对一次还清的单；分期订单被「已经付过了」指名时是「钱只给这一单」，见下面的 orderPool
+  const settled = new Set([...settledIds(txs, ignoreRepayId, acc.id)].filter((id) => !isInst(id)))
   // 本期窗口的起点，只用来判 afterRepay：上一个还款日之后、本期到期日之前的还款才算数
   const prevDue = dueDate === null || acc.repay_day === null ? null : dayInMonth(shiftMonth(monthOf(dueDate), -1), acc.repay_day)
 
@@ -819,8 +821,14 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   for (const t of txs) {
     const payer = (t.type === 'transfer' && t.to_account_id === acc.id) || (t.type === 'adjust' && t.account_id === acc.id)
     if (!payer || t.id === ignoreRepayId) continue
-    for (const id of t.settles ?? []) if (amountOf.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
+    for (const id of t.settles ?? []) if (settled.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
   }
+  /**
+   * 「已经付过了」点在分期订单的某一期上（2026-12-01，用户：点了要划到「付过了」那一栏、不能反复点）：
+   * 那条校准指名这一单，钱**只给这一单**、从它最早没还的那一期抵起，不再按整个白条最早没还的往后顶
+   * （上一版那样，点的那一期纹丝不动，可以一直点下去）。抵完还剩的钱回到池子里。
+   */
+  const orderPool = new Map<string, { cents: number; by: string }>()
   const repayDates: string[] = []
   // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
   // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
@@ -846,8 +854,14 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     if (repayDiffOf(t, acc, repayIds)) continue
     // 「已经付过了」那种校准：指名结清了这个白条上的单，和还款一样先抵掉它们，剩下的才进池子
     if (t.type === 'adjust' && t.account_id === acc.id && t.settles?.some((id) => amountOf.has(id))) {
-      const allocated = t.settles.reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
-      pool += Math.max(0, t.amount - allocated)
+      const allocated = t.settles.filter((id) => settled.has(id)).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
+      const inst = t.settles.find((id) => amountOf.has(id) && isInst(id))
+      const rest = t.amount - allocated
+      if (inst && rest > 0) {
+        const o = orderPool.get(inst) ?? { cents: 0, by: t.id }
+        o.cents += rest
+        orderPool.set(inst, o)
+      } else pool += Math.max(0, rest)
       continue
     }
     if (t.account_id === acc.id && (t.type === 'income' || (t.type === 'adjust' && t.amount > 0))) {
@@ -875,10 +889,25 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
 
   const rows: BillRow[] = []
   const upcoming: BillRow[] = []
-  for (const f of flat) {
+  // 先发指名给某一单的钱（flat 已经按到期日排好，同一单从最早那期抵起），抵完剩的回池子
+  const fromOrder = new Map<number, { paid: number; by: string }>()
+  flat.forEach((f, i) => {
+    const o = orderPool.get(f.tx.id)
+    if (!o || o.cents <= 0) return
+    const p = Math.min(o.cents, f.due.amount)
+    o.cents -= p
+    fromOrder.set(i, { paid: p, by: o.by })
+  })
+  for (const o of orderPool.values()) pool += o.cents
+
+  for (const [i, f0] of flat.entries()) {
+    const pre = fromOrder.get(i)
+    // 这一期被「已经付过了」整期抵掉了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
+    const f = pre && pre.paid >= f0.due.amount ? { ...f0, settledBy: pre.by } : f0
     // 结清了的单整单算还清，不从池子里拿钱（结清优先于往前顶）
-    const paid = f.settledBy ? f.due.amount : Math.min(pool, f.due.amount)
-    if (!f.settledBy) pool -= paid
+    const own = pre?.paid ?? 0
+    const paid = f.settledBy ? f.due.amount : own + Math.min(pool, f.due.amount - own)
+    if (!f.settledBy) pool -= paid - own
     const state: DueState =
       dueDate === null
         ? f.due.date <= todayStr
@@ -893,8 +922,8 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     // 用户已经定过「算本期 / 算下期」的不再提醒
     const afterRepay = state !== 'upcoming' && !f.settledBy && f.due.seq === 1 && f.tx.due_shift == null && repayDates.some((d) => d < f.tx.date)
     const row: BillRow = { ...f, state, paid, afterRepay }
-    // 结清了的只在本期露面（看得见、能撤销）；逾期、往后的结清了照旧不列，和以前一样
-    if (f.settledBy && state !== 'current') continue
+    // 结清了的在本期、往后都列着（划在「已经付过了」那一栏，能撤销）；逾期的结清了不列，免得堆历史
+    if (f.settledBy && state === 'overdue') continue
     if (state === 'upcoming') upcoming.push(row)
     // 逾期但已经还完的不再列出来，否则拖过一年账单里会堆着十二行早就还清的历史。
     // 本期那一行还完了照样留着，「本期该还 6.66 / 已还 6.66」要看得见才知道自己没漏还

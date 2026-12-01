@@ -155,13 +155,15 @@ describe('长按「已经付过了」：补记一笔只还这一单的还款', (
     expect(b.prepaid).toBe(0)
     owedOk(txs)
   })
-  it('往后那期的单结清了照旧不列（逾期、往后都一样，只有本期的露面）', () => {
-    // 变异：结清了的往后几期也列出来 → upcoming 里冒出来，红
+  it('往后那期的单结清了也列着（算已还清、标是哪笔），好划进「已经付过了」那一栏、能撤销', () => {
+    // 变异：结清了的往后几期不列 → 找不到，红
     const later = { ...DEC1, due_shift: 1 }
     const r = repay(TODAY, 2240, [DEC1.id])
-    const b = creditBill([...BASE.filter((t) => t.id !== DEC1.id), later, r], hb, TODAY)
-    expect([...b.rows, ...b.upcoming].some((x) => x.tx.id === DEC1.id)).toBe(false)
-    owedOk([...BASE.filter((t) => t.id !== DEC1.id), later, r])
+    const txs = [...BASE.filter((t) => t.id !== DEC1.id), later, r]
+    const row = creditBill(txs, hb, TODAY).upcoming.find((x) => x.tx.id === DEC1.id)!
+    expect(row.paid).toBe(2240)
+    expect(row.settledBy).toBe(r.id)
+    owedOk(txs)
   })
   it('改这笔还款时它结清的那单回到没还（和删了再看一样）', () => {
     const r = repay(TODAY, 2240, [DEC1.id])
@@ -187,7 +189,26 @@ describe('长按「已经付过了」：直接抹掉，不扣任何账户（用�
     expect(balances(txs, ACCS)[boc.id]).toBe(balances(BASE, ACCS)[boc.id])
     owedOk(txs)
   })
-  it('分期的一期点了：不指名，钱从最早没还的那期往后顶，账照样对得上', () => {
+  it('分期的沙发第 1/3 期点了：就是这一期付了（划走、标是这条记录），别的单一分没动，不能再点第二次', () => {
+    // 变异：分期订单的钱照老规矩往前顶 → 给了最早的洗衣粉那期，沙发那期照样欠着（可以一直点），红
+    const a = paidOff(SOFA.id, 2112)
+    const txs = [...BASE, a]
+    const b = creditBill(txs, hb, TODAY)
+    const sofa1 = b.rows.find((x) => x.tx.id === SOFA.id && x.due.seq === 1)!
+    expect(sofa1.paid).toBe(2112)
+    expect(sofa1.settledBy).toBe(a.id)
+    expect(b.rows.filter((x) => x.tx.id !== SOFA.id).every((x) => x.paid === 0)).toBe(true)
+    expect(b.upcoming.filter((x) => x.tx.id === SOFA.id).every((x) => x.paid === 0 && x.settledBy === null)).toBe(true)
+    owedOk(txs)
+  })
+  it('分期的往后那期也点了：同一单从最早没还的那期抵起，两期都算付过', () => {
+    const txs = [...BASE, paidOff(SOFA.id, 2112), paidOff(SOFA.id, 2112)]
+    const b = creditBill(txs, hb, TODAY)
+    const paidSeqs = [...b.rows, ...b.upcoming].filter((x) => x.tx.id === SOFA.id && x.settledBy).map((x) => x.due.seq)
+    expect(paidSeqs.sort()).toEqual([1, 2])
+    owedOk(txs)
+  })
+  it('没指名的校准照旧：从最早没还的那期往后顶', () => {
     const txs = [...BASE, paidOff(null, 2112)]
     expect(creditBill(txs, hb, TODAY).paid).toBe(2112)
     owedOk(txs)

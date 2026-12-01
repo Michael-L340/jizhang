@@ -201,6 +201,11 @@ export function Accounts() {
   const bill = useMemo(() => (creditTarget2 ? creditBill(txs, creditTarget2, today0, editingRepay?.id) : null), [txs, creditTarget2, today0, editingRepay])
   /** 本期 + 往后，合成一份可勾选的清单。往后那几行勾上就是提前还 */
   const billRows = useMemo(() => [...(bill?.rows ?? []), ...(bill?.upcoming ?? [])], [bill])
+  // 本期还没还的 / 已经付过的（本期还清了的 + 被「已经付过了」或勾选结清的往后几期）/ 往后还欠着的，三栏分开
+  const dueRows = useMemo(() => (bill?.rows ?? []).filter((r) => r.paid < r.due.amount), [bill])
+  const paidRows = useMemo(() => [...(bill?.rows ?? []).filter((r) => r.paid >= r.due.amount), ...(bill?.upcoming ?? []).filter((r) => r.settledBy)], [bill])
+  const upRows = useMemo(() => (bill?.upcoming ?? []).filter((r) => !r.settledBy), [bill])
+  const [paidOpen, setPaidOpen] = useState(false)
   // 这个白条上最近的几笔还款，点一条可以回去改勾选（勾错了不用删掉重记）
   const recentRepays = useMemo(
     () =>
@@ -398,7 +403,8 @@ export function Accounts() {
       category_id: null,
       note: `已经付过了 · ${mmdd(r.tx.date)} ${title}${r.due.of > 1 ? ` 第 ${r.due.seq}/${r.due.of} 期` : ''}`,
       installments: null,
-      settles: r.selectable ? [r.tx.id] : null,
+      // 指名这一单：一次还清的整单结清；分期的钱只给这一单、从它最早没还的那期抵起（compute 的 orderPool）
+      settles: [r.tx.id],
       hidden: null, is_offset: null,
       created_at: nowIso(),
     }
@@ -408,7 +414,7 @@ export function Accounts() {
     if (!ok) return
     setPicked(new Set([...picked].filter((k) => k !== keyOf(r))))
     setRepayInput(null)
-    showToast(r.selectable ? `这单当已经付过了，欠款少了 ¥${fmtYuan(owe)}` : `这一期当已经付过了，欠款少了 ¥${fmtYuan(owe)}（抵到最早没还的那一期）`, async () => {
+    showToast(`划到「已经付过了」，欠款少了 ¥${fmtYuan(owe)}`, async () => {
       if (await removeTx(t.id)) showToast('撤销了')
     })
   }
@@ -557,6 +563,41 @@ export function Accounts() {
         </div>
       )
     })
+  }
+
+  /** 「已经付过了」那一栏的一行：没有勾选框，点了没反应；被那条记录 / 那笔还款结清的长按能撤销 */
+  function paidLine(r: BillRow) {
+    const { icon, title } = planTitle(r.tx.category_id, r.tx.note)
+    const by = repayById(r.settledBy)
+    return (
+      <div
+        key={keyOf(r)}
+        className="w-full flex items-center gap-2.5 py-2 border-t border-line first:border-t-0 select-none [-webkit-touch-callout:none]"
+        onPointerDown={(e) => by && pressStart(e, r)}
+        onPointerMove={pressMove}
+        onPointerUp={pressEnd}
+        onPointerLeave={pressEnd}
+        onPointerCancel={pressEnd}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <span className="w-[19px] h-[19px] rounded-md shrink-0 flex items-center justify-center text-[12px] font-bold bg-income/15 text-income">✓</span>
+        <span className="text-xl w-7 shrink-0 flex items-center justify-center opacity-60">
+          <CatIcon icon={icon} size={24} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm truncate text-muted">{title}</span>
+          <span className="block text-[11px] text-muted num">
+            {mmdd(r.tx.date)} 下单 ¥{fmtYuan(r.tx.amount)}
+            {r.due.of > 1 ? ` · 第 ${r.due.seq}/${r.due.of} 期` : ''}
+            {creditTarget2?.repay_day ? ` · ${mmdd(r.due.date)} 到期` : ''}
+          </span>
+          <span className="block text-[11px] text-income num">
+            {by ? `已经付过了 · ${mmdd(by.date)}${by.type === 'transfer' && by.account_id ? ` · ${nameOf(by.account_id)}` : ''}` : '这一期已还清'}
+          </span>
+        </span>
+        <span className="num text-sm shrink-0 text-muted font-medium">¥{fmtYuan(r.due.amount)}</span>
+      </div>
+    )
   }
 
   /** 白条面板里一行账单。本期和「往后」两段共用，只是往后那段整体灰一档。长按任意一行弹「已经付过了 / 算下一期」 */
@@ -908,16 +949,16 @@ export function Accounts() {
                     <div className="text-[11px] text-adjust mt-1.5">有 {bill.rows.filter((r) => r.afterRepay).length} 笔可能算下期，在下面逐笔定</div>
                   ) : null}
                 </div>
-                {bill.rows.length ? (
+                {dueRows.length ? (
                   <>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs text-muted">勾上的就是这次要还的</span>
-                      {/* 全选只管本期这几行：往后的收着，想提前还自己展开去勾 */}
+                      {/* 全选只管本期还没还的那几行：往后的收着，想提前还自己展开去勾 */}
                       <button
                         type="button"
                         className="text-[11px] text-brand-ink px-1"
                         onClick={() => {
-                          const keys = bill.rows.map(keyOf)
+                          const keys = dueRows.map(keyOf)
                           const all = keys.every((k) => picked.has(k))
                           const next = new Set(picked)
                           for (const k of keys) all ? next.delete(k) : next.add(k)
@@ -925,22 +966,34 @@ export function Accounts() {
                           setRepayInput(null)
                         }}
                       >
-                        {bill.rows.every((r) => picked.has(keyOf(r))) ? '全不选' : '全选'}
+                        {dueRows.every((r) => picked.has(keyOf(r))) ? '全不选' : '全选'}
                       </button>
                     </div>
-                    <div className="mb-3">{billSection(bill.rows)}</div>
+                    <div className="mb-3">{billSection(dueRows)}</div>
+                  </>
+                ) : null}
+                {/* 已经付过的单划到这一栏（用户 2026-12-01：「选择已经付过了，就应该直接划到付过了一栏」），不能再勾、不能再点「已经付过了」，长按撤销 */}
+                {paidRows.length ? (
+                  <>
+                    <button type="button" className="w-full flex items-center justify-between py-2.5 border-t border-line text-xs" onClick={() => setPaidOpen(!paidOpen)}>
+                      <span className="text-income">
+                        已经付过了 · {paidRows.length} 笔 · <span className="num">{fmtYuan(paidRows.reduce((s, r) => s + r.due.amount, 0), { symbol: true })}</span>
+                      </span>
+                      <span className="text-brand-ink">{paidOpen ? '收起 ▴' : '展开 ▾'}</span>
+                    </button>
+                    {paidOpen ? <div className="mb-3">{paidRows.map(paidLine)}</div> : null}
                   </>
                 ) : null}
                 {/* 往后几期收起来，点开才列（用户：「往后还多少应该收起来，可以展开」） */}
-                {bill.upcoming.length ? (
+                {upRows.length ? (
                   <>
                     <button type="button" className="w-full flex items-center justify-between py-2.5 border-t border-line text-xs" onClick={() => setUpOpen(!upOpen)}>
                       <span className="text-muted">
-                        往后还有 {bill.upcoming.length} 期 · <span className="num">{fmtYuan(bill.upcoming.reduce((s, r) => s + r.due.amount - r.paid, 0), { symbol: true })}</span>
+                        往后还有 {upRows.length} 期 · <span className="num">{fmtYuan(upRows.reduce((s, r) => s + r.due.amount - r.paid, 0), { symbol: true })}</span>
                       </span>
                       <span className="text-brand-ink">{upOpen ? '收起 ▴' : '展开 · 勾上就是提前还 ▾'}</span>
                     </button>
-                    {upOpen ? <div className="mb-3">{billSection(bill.upcoming)}</div> : null}
+                    {upOpen ? <div className="mb-3">{billSection(upRows)}</div> : null}
                   </>
                 ) : null}
               </>
@@ -1045,7 +1098,8 @@ export function Accounts() {
                   <span className="block text-[11px] text-muted">{menuRow.selectable ? '这单当已经还清，不扣任何账户' : '这一期当已经还清，不扣任何账户'}</span>
                 </button>
               ) : null}
-              {creditTarget2.repay_day ? (
+              {/* 已经付过的只给「撤销」 */}
+              {creditTarget2.repay_day && !menuRow.settledBy ? (
                 <button
                   type="button"
                   disabled={busy}
