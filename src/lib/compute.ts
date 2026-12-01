@@ -654,8 +654,7 @@ export function installmentPlan(
 /**
  * 已经被某笔还款「勾选结清」的支出 id。
  * settles 挂在还款那一侧，所以删掉还款记录，这里自然就不再包含它了。
- * 2026-12-01 起白条上的校准也能结清（长按「已经付过了」：不扣任何账户，记一条校准指名结清这一单，用户选的）。
- * 「还款差额」那种校准的 settles 存的是还款 id，不是这个白条上的支出，onAcc 那道自然挡掉。
+ * 只认还款转账。「已经付过了」那种校准不是整单结清，是给某一期打的标，见 markOf。
  */
 export function settledIds(txs: Transaction[], ignoreRepayId?: string, accId?: string): Set<string> {
   const out = new Set<string>()
@@ -664,7 +663,7 @@ export function settledIds(txs: Transaction[], ignoreRepayId?: string, accId?: s
   const onAcc = accId ? new Set(txs.filter((t) => t.type === 'expense' && t.account_id === accId).map((t) => t.id)) : null
   for (const t of txs) {
     if (!t.settles || t.id === ignoreRepayId) continue
-    if (accId && !((t.type === 'transfer' && t.to_account_id === accId) || (t.type === 'adjust' && t.account_id === accId))) continue
+    if (accId && !(t.type === 'transfer' && t.to_account_id === accId)) continue
     for (const id of t.settles) if (!onAcc || onAcc.has(id)) out.add(id)
   }
   return out
@@ -738,6 +737,27 @@ export function repayDiffOf(t: Transaction, acc: Account, repayIds: ReadonlySet<
   return repayIds.has(t.settles[0]) ? t.settles[0] : null
 }
 
+/**
+ * 「已经付过了」的标（用户 2026-12-01 定的规矩）：这个白条上的一条校准，settles 指名哪一单、installments 写第几期，
+ * 金额 = 点的时候这一期还欠的。**点哪一行就只动那一行**：creditBill 先把这笔钱给那一期，不进「往前顶」的池子，
+ * 那一期原来从池子里分到的照旧，所以别的每一行的「已还」一分不变（credit.mark.test.ts 拿随机乱账守着）。
+ *
+ * 旧版本留下的（2026-12-01 当天的 v1.5.8 / v1.5.9）：没写第几期的，一次还清的单就是第 1 期；
+ * 分期的按备注里自己写的「第 k/n 期」认，认不出来就给这一单最早那期没打标的。连单都没指名的（v1.5.8 的分期）
+ * 认不出来，就是一条普通校准（往前顶）——这种要修数据。
+ * 「还款差额」那种校准的 settles 存的是还款 id、不是这个白条上的支出，不是标。
+ */
+export function markOf(t: Transaction, acc: Account, orders: ReadonlyMap<string, Transaction>): { order: Transaction; seq: number | null } | null {
+  if (t.type !== 'adjust' || t.account_id !== acc.id || t.settles?.length !== 1) return null
+  const order = orders.get(t.settles[0])
+  if (!order) return null
+  const of = Math.max(1, order.installments ?? 1)
+  if (t.installments != null) return { order, seq: t.installments }
+  if (of === 1) return { order, seq: 1 }
+  const m = /第 (\d+)\/(\d+) 期$/.exec(t.note ?? '')
+  return { order, seq: m && Number(m[2]) === of ? Number(m[1]) : null }
+}
+
 /** 一期相对「本期」的位置 */
 export type DueState = 'overdue' | 'current' | 'upcoming'
 
@@ -766,6 +786,8 @@ export interface BillRow {
    * （长按「已经付过了」之后要看得见它变绿、能撤销）；逾期的、往后的结清了照旧不列。
    */
   settledBy: string | null
+  /** 打在这一期上的「已经付过了」那几条记录的 id（撤销 = 全删掉）。没有就是空数组 */
+  marks: string[]
 }
 
 export interface CreditBill {
@@ -809,9 +831,8 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   const dueDate = currentDueDate(todayStr, acc.repay_day)
   // 结清金额只算这个白条上的支出（同上）
   const amountOf = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t.amount]))
-  const isInst = (id: string) => Math.max(1, txs.find((t) => t.id === id)?.installments ?? 1) > 1
-  // 整单结清只对一次还清的单；分期订单被「已经付过了」指名时是「钱只给这一单」，见下面的 orderPool
-  const settled = new Set([...settledIds(txs, ignoreRepayId, acc.id)].filter((id) => !isInst(id)))
+  const settled = settledIds(txs, ignoreRepayId, acc.id)
+  const orders = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t]))
   // 本期窗口的起点，只用来判 afterRepay：上一个还款日之后、本期到期日之前的还款才算数
   const prevDue = dueDate === null || acc.repay_day === null ? null : dayInMonth(shiftMonth(monthOf(dueDate), -1), acc.repay_day)
 
@@ -819,16 +840,11 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   // 哪一单被哪笔还款结清了（同一单被两笔指名时认先记的那笔，和 settledIds 一样只认还进这个白条的转账）
   const settledByOf = new Map<string, string>()
   for (const t of txs) {
-    const payer = (t.type === 'transfer' && t.to_account_id === acc.id) || (t.type === 'adjust' && t.account_id === acc.id)
-    if (!payer || t.id === ignoreRepayId) continue
+    if (t.type !== 'transfer' || t.to_account_id !== acc.id || t.id === ignoreRepayId) continue
     for (const id of t.settles ?? []) if (settled.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
   }
-  /**
-   * 「已经付过了」点在分期订单的某一期上（2026-12-01，用户：点了要划到「付过了」那一栏、不能反复点）：
-   * 那条校准指名这一单，钱**只给这一单**、从它最早没还的那一期抵起，不再按整个白条最早没还的往后顶
-   * （上一版那样，点的那一期纹丝不动，可以一直点下去）。抵完还剩的钱回到池子里。
-   */
-  const orderPool = new Map<string, { cents: number; by: string }>()
+  /** 「已经付过了」的标，等排好期再落到具体那一期上 */
+  const marks: { t: Transaction; order: Transaction; seq: number | null }[] = []
   const repayDates: string[] = []
   // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
   // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
@@ -852,16 +868,10 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     // 否则账户标题的「欠 ¥X」和面板的「本期该还」对不上
     // 挂在还款上的差额已经并进那笔还款了（改那笔还款时连它一起当不存在）
     if (repayDiffOf(t, acc, repayIds)) continue
-    // 「已经付过了」那种校准：指名结清了这个白条上的单，和还款一样先抵掉它们，剩下的才进池子
-    if (t.type === 'adjust' && t.account_id === acc.id && t.settles?.some((id) => amountOf.has(id))) {
-      const allocated = t.settles.filter((id) => settled.has(id)).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
-      const inst = t.settles.find((id) => amountOf.has(id) && isInst(id))
-      const rest = t.amount - allocated
-      if (inst && rest > 0) {
-        const o = orderPool.get(inst) ?? { cents: 0, by: t.id }
-        o.cents += rest
-        orderPool.set(inst, o)
-      } else pool += Math.max(0, rest)
+    // 「已经付过了」的标：钱只给它点的那一期，不进池子（下面排好期再落）
+    const mk = markOf(t, acc, orders)
+    if (mk) {
+      marks.push({ t, ...mk })
       continue
     }
     if (t.account_id === acc.id && (t.type === 'income' || (t.type === 'adjust' && t.amount > 0))) {
@@ -889,25 +899,41 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
 
   const rows: BillRow[] = []
   const upcoming: BillRow[] = []
-  // 先发指名给某一单的钱（flat 已经按到期日排好，同一单从最早那期抵起），抵完剩的回池子
-  const fromOrder = new Map<number, { paid: number; by: string }>()
-  flat.forEach((f, i) => {
-    const o = orderPool.get(f.tx.id)
-    if (!o || o.cents <= 0) return
-    const p = Math.min(o.cents, f.due.amount)
-    o.cents -= p
-    fromOrder.set(i, { paid: p, by: o.by })
-  })
-  for (const o of orderPool.values()) pool += o.cents
+  // 把「已经付过了」的标落到具体那一期：写了第几期的就是那一期；旧记录没写的，给这一单最早那期没打标的
+  const keyOf = (id: string, seq: number) => `${id}#${seq}`
+  const flatKeys = new Set(flat.map((f) => keyOf(f.tx.id, f.due.seq)))
+  const markOn = new Map<string, { cents: number; ids: string[] }>()
+  marks.sort((a, b) => (a.t.created_at < b.t.created_at ? -1 : a.t.created_at > b.t.created_at ? 1 : a.t.id < b.t.id ? -1 : 1))
+  for (const m of marks) {
+    const seq = m.seq ?? flat.find((f) => f.tx.id === m.order.id && !markOn.has(keyOf(f.tx.id, f.due.seq)))?.due.seq ?? null
+    const key = seq === null ? null : keyOf(m.order.id, seq)
+    // 对不上任何一期（单被改成了别的期数、或者被整单结清了），钱就当普通校准往前顶，账照样对得上
+    if (!key || !flatKeys.has(key) || settled.has(m.order.id)) {
+      pool += Math.max(0, m.t.amount)
+      continue
+    }
+    const o = markOn.get(key) ?? { cents: 0, ids: [] }
+    o.cents += m.t.amount
+    o.ids.push(m.t.id)
+    markOn.set(key, o)
+  }
+  // 标的钱先给那一期，最多给满这一期；多出来的（旧版本重复点出来的）回池子
+  for (const f of flat) {
+    const o = markOn.get(keyOf(f.tx.id, f.due.seq))
+    if (o && o.cents > f.due.amount) {
+      pool += o.cents - f.due.amount
+      o.cents = f.due.amount
+    }
+  }
 
-  for (const [i, f0] of flat.entries()) {
-    const pre = fromOrder.get(i)
-    // 这一期被「已经付过了」整期抵掉了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
-    const f = pre && pre.paid >= f0.due.amount ? { ...f0, settledBy: pre.by } : f0
+  for (const f0 of flat) {
+    const mk = markOn.get(keyOf(f0.tx.id, f0.due.seq))
     // 结清了的单整单算还清，不从池子里拿钱（结清优先于往前顶）
-    const own = pre?.paid ?? 0
-    const paid = f.settledBy ? f.due.amount : own + Math.min(pool, f.due.amount - own)
-    if (!f.settledBy) pool -= paid - own
+    const pre = Math.max(0, mk?.cents ?? 0)
+    const paid = f0.settledBy ? f0.due.amount : pre + Math.min(pool, f0.due.amount - pre)
+    if (!f0.settledBy) pool -= paid - pre
+    // 这一期被「已经付过了」的标补满了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
+    const f = { ...f0, settledBy: f0.settledBy ?? (mk && pre > 0 && paid >= f0.due.amount ? mk.ids[0] : null), marks: mk?.ids ?? [] }
     const state: DueState =
       dueDate === null
         ? f.due.date <= todayStr

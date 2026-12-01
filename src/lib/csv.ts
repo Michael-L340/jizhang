@@ -32,7 +32,8 @@ export function buildCsv(snap: Snapshot): string {
         esc(t.account_id ? acc.get(t.account_id) : ''),
         esc(t.to_account_id ? acc.get(t.to_account_id) : ''),
         esc(t.note),
-        t.installments ? `${t.installments}期` : '',
+        // 「分期」只写支出的；白条「已经付过了」那种校准借这一列记第几期，不是分期
+        t.type === 'expense' && t.installments ? `${t.installments}期` : '',
         // 结清的是哪几单对人没意义（一串 uuid），写单数就够；机器恢复走 JSON 不走 CSV
         // 「外面不显示」的记号不进 CSV：CSV 是给人看的，表头印着这个功能名等于自曝；机器恢复走 JSON，那边带着
         // 收支上的 settles 是「抵消抵的是哪一笔」（2026-12-01），不是结清，这一列只写转账的

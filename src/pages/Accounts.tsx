@@ -402,8 +402,8 @@ export function Accounts() {
       to_account_id: null,
       category_id: null,
       note: `已经付过了 · ${mmdd(r.tx.date)} ${title}${r.due.of > 1 ? ` 第 ${r.due.seq}/${r.due.of} 期` : ''}`,
-      installments: null,
-      // 指名这一单：一次还清的整单结清；分期的钱只给这一单、从它最早没还的那期抵起（compute 的 orderPool）
+      // 哪一单（settles）的第几期（installments）：compute.markOf 认它，钱只给这一期，别的行一分不动
+      installments: r.due.seq,
       settles: [r.tx.id],
       hidden: null, is_offset: null,
       created_at: nowIso(),
@@ -420,10 +420,23 @@ export function Accounts() {
   }
   /** 撤销「已经付过了」：那笔还款只结清了这一单就整笔删掉（连差额），结清了好几单就去改那笔还款的勾选 */
   async function undoPaid(r: BillRow) {
-    const t = txs.find((x) => x.id === r.settledBy)
     const credit = creditTarget2
     setMenuRow(null)
-    if (!t || !credit) return
+    if (!credit) return
+    // 「已经付过了」的标：这一期上的全删掉（旧版本可能点过不止一次），这一期回到点之前
+    const marks = r.marks.map((id) => txs.find((x) => x.id === id)).filter((x): x is Transaction => Boolean(x))
+    if (marks.length) {
+      setBusy(true)
+      let ok = true
+      for (const m of marks) ok = (await removeTx(m.id)) && ok
+      setBusy(false)
+      if (ok) showToast('撤销了「已经付过了」，这一期回到没还', async () => {
+        for (const m of marks) await addTx(m)
+      })
+      return
+    }
+    const t = txs.find((x) => x.id === r.settledBy)
+    if (!t) return
     if (t.type === 'transfer' && (t.settles ?? []).length > 1) {
       editRepay(t)
       return

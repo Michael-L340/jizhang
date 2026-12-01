@@ -235,3 +235,42 @@ describe('到期以后就不单独标了（用户 2026-12-01：「如果时间�
     expect(on9b.rows.some((x) => x.due.date === '2026-12-08')).toBe(on9b.rows.some((x) => x.due.date === '2026-12-08' && x.paid < x.due.amount))
   })
 })
+
+describe('你截图里的情况（v1.5.8、v1.5.9 留下的记录，用户 2026-12-01）', () => {
+  // v1.5.8：分期点「已经付过了」记的是一条没指名的校准（钱进了往前顶的池子）
+  const v158 = tx({ date: TODAY, type: 'adjust', amount: 638, account_id: hb.id, category_id: null, note: '已经付过了 · 11/8 经常生活开支 · 日用百货 · 洗衣粉 第 1/3 期' })
+  // v1.5.9：指名了这一单，但没写第几期（备注里有）
+  const v159 = tx({ date: TODAY, type: 'adjust', amount: 639, account_id: hb.id, category_id: null, note: '已经付过了 · 11/8 经常生活开支 · 日用百货 · 洗衣粉 第 3/3 期', settles: [SOAP.id] })
+  it('晚饭不再被抵 ¥6.38，洗衣粉第 2/3 期不再冒出 ¥0.01；第 3/3 期就是点的那期', () => {
+    // 变异：不读备注里的第几期 → v1.5.9 那条落到第 1/3 期，v1.5.8 那条的钱被挤到别的单上，红
+    const txs = [...BASE, v158, v159]
+    const b = creditBill(txs, hb, TODAY)
+    const all = [...b.rows, ...b.upcoming]
+    const soap = (k: number) => all.find((x) => x.tx.id === SOAP.id && x.due.seq === k)!
+    expect(all.find((x) => x.tx.id === DEC1.id)!.paid).toBe(0)
+    expect(all.find((x) => x.tx.id === NOV24.id)!.paid).toBe(0)
+    expect(all.filter((x) => x.tx.id === SOFA.id).every((x) => x.paid === 0)).toBe(true)
+    expect(soap(3)).toMatchObject({ paid: 639, settledBy: v159.id })
+    expect(soap(2).paid).toBe(0)
+    // v1.5.8 那条没指名，照往前顶的老规矩落在最早没还的洗衣粉第 1/3 期（显示「这一期已还清」，不能从面板撤销，要修数据）
+    expect(soap(1)).toMatchObject({ paid: 638, settledBy: null })
+    owedOk(txs)
+  })
+  it('新记的「已经付过了」写明第几期：点第 3/3 期就是第 3/3 期，备注被改了也不受影响', () => {
+    const m = tx({ date: TODAY, type: 'adjust', amount: 639, account_id: hb.id, category_id: null, note: '随便改的备注', settles: [SOAP.id], installments: 3 })
+    const all = (() => {
+      const b = creditBill([...BASE, m], hb, TODAY)
+      return [...b.rows, ...b.upcoming]
+    })()
+    expect(all.find((x) => x.tx.id === SOAP.id && x.due.seq === 3)).toMatchObject({ paid: 639, settledBy: m.id, marks: [m.id] })
+    expect(all.filter((x) => !(x.tx.id === SOAP.id && x.due.seq === 3)).every((x) => x.paid === 0)).toBe(true)
+  })
+})
+
+describe('别处不能把「第几期」抹掉', () => {
+  it('编辑页改「已经付过了」那条校准（改金额、备注）：第几期原样带回去', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../pages/Entry.tsx', import.meta.url), 'utf8')
+    expect(src).toContain("type === 'adjust' && editing?.type === 'adjust' && editing.account_id === accountId ? (editing.installments ?? null) : null")
+  })
+})

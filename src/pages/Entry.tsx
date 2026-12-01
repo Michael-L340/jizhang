@@ -430,7 +430,8 @@ export function Entry() {
       // 指定了抵哪一笔：分类跟着那一笔（统计里也按它的分类算，见 compute.netBook）
       category_id: linked ? (linked.category_id ?? (catSide === 'expense' ? childId ?? parentId : incomeCatId)) : keepCat && catProblem() ? editing!.category_id : catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
       note: note.trim() || null,
-      installments: onCredit ? instN : null,
+      // 白条「已经付过了」那种校准用这一列记第几期（compute.markOf），改它的金额、备注时原样留着
+      installments: onCredit ? instN : type === 'adjust' && editing?.type === 'adjust' && editing.account_id === accountId ? (editing.installments ?? null) : null,
       // 结清关系在账户页那个面板里改，这一页不显示它。这里必须原样带回去——
       // 写 null 的话，从流水点开一笔还款只改了个金额，勾过的结清就被悄悄抹掉了
       // 抵消的话这一列存「抵的是哪一笔」（compute.offsetLinkOf）；原来是抵消、现在不是了，就清掉。
