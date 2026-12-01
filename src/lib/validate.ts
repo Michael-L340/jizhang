@@ -182,6 +182,13 @@ function hiddenOf(v: unknown, fail: Fail): boolean | null {
 }
 
 /** 0012：「抵消」。旧备份没有这一列，按 null 处理 */
+/** 0015：白条订单「算本期 0 / 算下期 1」。旧备份没有这一列，按 null 处理 */
+function dueShiftOf(v: unknown, fail: Fail): number | null {
+  if (v === undefined || v === null) return null
+  if (v !== 0 && v !== 1) fail(`的「算本期 / 算下期」不对（读到 ${JSON.stringify(v)}），只能是 0、1 或留空`)
+  return v as number
+}
+
 function offsetOf(v: unknown, fail: Fail): boolean | null {
   if (v === undefined || v === null) return null
   if (typeof v !== 'boolean') fail(`的「抵消」不对（读到 ${JSON.stringify(v)}），只能是 true、false 或留空`)
@@ -253,6 +260,7 @@ function readTransaction(v: unknown, i: number): Transaction {
     settles: settlesOf(r.settles, fail),
     hidden: hiddenOf(r.hidden, fail),
     is_offset: offsetOf(r.is_offset, fail),
+    due_shift: dueShiftOf(r.due_shift, fail),
     created_at: r.created_at as string,
   }
 }

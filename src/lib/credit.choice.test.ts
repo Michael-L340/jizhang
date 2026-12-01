@@ -1,0 +1,132 @@
+// 白条面板 2026-12-01 改版：「可能算下期」逐笔定（0015 due_shift）、改了金额也算勾上的全部还清（差额校准挂在还款上）。
+// 用户视角：花呗每月 8 号还款，今天 12/1。11/12 还了上一期，之后 11/24、12/1 又下了两单（「本期已还过款，这笔可能算下期」）。
+import { describe, expect, it } from 'vitest'
+import type { Account, Transaction } from '../types'
+import { balances, creditBill } from './compute'
+
+const boc: Account = { id: '00000000-0000-4000-8000-0000000000b1', name: '中国银行', kind: 'bank', sort: 1, is_archived: false, repay_day: null, facade_offset: null, defer_after_repay: null }
+const hb: Account = { id: '00000000-0000-4000-8000-0000000000b2', name: '花呗/淘宝', kind: 'credit', sort: 6, is_archived: false, repay_day: 8, facade_offset: null, defer_after_repay: null }
+const ACCS = [boc, hb]
+let n = 0
+const tx = (o: Partial<Transaction>): Transaction => ({
+  id: `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
+  date: '2026-11-01',
+  type: 'expense',
+  amount: 100,
+  account_id: hb.id,
+  to_account_id: null,
+  category_id: '00000000-0000-4000-8000-0000000000c1',
+  note: null,
+  installments: null,
+  settles: null,
+  hidden: null,
+  is_offset: null,
+  created_at: `2026-11-01T00:00:${String(n % 60).padStart(2, '0')}.000Z`,
+  ...o,
+})
+const repay = (date: string, amount: number, settles: string[] | null = null) => tx({ date, type: 'transfer', amount, account_id: boc.id, to_account_id: hb.id, category_id: null, note: '还款', settles })
+const diff = (repayId: string, cents: number, date = '2026-12-01') => tx({ date, type: 'adjust', amount: cents, account_id: hb.id, category_id: null, note: '还款差额', settles: [repayId] })
+
+const OLD = tx({ date: '2026-10-28', amount: 7130 }) // 上一期，11/8 到期
+const PAID_OLD = repay('2026-11-12', 7130)
+const SOAP = tx({ date: '2026-11-08', amount: 1915, installments: 3 }) // 12/8、1/8、2/8
+const SOFA = tx({ date: '2026-11-10', amount: 6338, installments: 3 })
+const NOV24 = tx({ date: '2026-11-24', amount: 2080 })
+const DEC1 = tx({ date: '2026-12-01', amount: 2240 })
+const BASE = [OLD, PAID_OLD, SOAP, SOFA, NOV24, DEC1]
+const TODAY = '2026-12-01'
+
+/** 所有还没被抵掉的期之和 ≡ 账户欠款，换哪一天问都成立（白条的核心不变量） */
+function owedOk(txs: Transaction[]) {
+  const owed = Math.max(0, -(balances(txs, ACCS)[hb.id] ?? 0))
+  for (const d of ['2026-12-01', '2026-12-08', '2026-12-20', '2027-01-08', '2027-02-09']) {
+    const b = creditBill(txs, hb, d)
+    const unpaid = [...b.rows, ...b.upcoming].reduce((s, r) => s + r.due.amount - r.paid, 0)
+    if (unpaid !== owed) expect.fail(`${d}：未还合计 ${unpaid} ≠ 欠款 ${owed}`)
+  }
+}
+
+describe('「本期已还过款，这笔可能算下期」逐笔定', () => {
+  it('没定过：两笔都标提醒，算在 12/8', () => {
+    const b = creditBill(BASE, hb, TODAY)
+    expect(b.rows.filter((r) => r.afterRepay).map((r) => r.tx.id).sort()).toEqual([NOV24.id, DEC1.id].sort())
+    expect(b.afterRepayTotal).toBe(2080 + 2240)
+  })
+  it('12/1 那笔定了「算下期」：挪到 1/8；11/24 那笔定了「算本期」：留在 12/8、不再提醒', () => {
+    // 变异：deferOf 不看 due_shift → 12/1 那笔还在本期，红；afterRepay 不看 due_shift → 11/24 照样提醒，红
+    const txs = BASE.map((t) => (t.id === DEC1.id ? { ...t, due_shift: 1 } : t.id === NOV24.id ? { ...t, due_shift: 0 } : t))
+    const b = creditBill(txs, hb, TODAY)
+    expect(b.rows.some((r) => r.tx.id === DEC1.id)).toBe(false)
+    expect(b.upcoming.find((r) => r.tx.id === DEC1.id)!.due.date).toBe('2027-01-08')
+    const nov = b.rows.find((r) => r.tx.id === NOV24.id)!
+    expect(nov.due.date).toBe('2026-12-08')
+    expect(nov.afterRepay).toBe(false)
+    expect(b.afterRepayTotal).toBe(0)
+    expect(b.total).toBe(638 + 2112 + 2080)
+    owedOk(txs)
+  })
+  it('分期订单定了「算下期」：每一期都往后挪一个还款日', () => {
+    const txs = BASE.map((t) => (t.id === SOFA.id ? { ...t, due_shift: 1 } : t))
+    const dates = [...creditBill(txs, hb, TODAY).upcoming].filter((r) => r.tx.id === SOFA.id).map((r) => r.due.date)
+    expect(dates).toEqual(['2027-01-08', '2027-02-08', '2027-03-08'])
+    owedOk(txs)
+  })
+})
+
+describe('改了金额也算勾上的全部还清（差额记一条校准，挂在这笔还款上）', () => {
+  // 本期勾上全部：洗衣粉第 1 期 6.38 + 沙发第 1 期 21.12 + 两顿晚饭（一次还清的，记进 settles）
+  const picked = 638 + 2112 + 2080 + 2240
+  it('少付 5 块（优惠 / 抹零）：本期全部还清，还差 0；往后几期一分没动', () => {
+    // 变异：creditBill 不把差额并进那笔还款 → 最后一行「已还 x，还差 5」，红
+    const r = repay(TODAY, picked - 500, [NOV24.id, DEC1.id])
+    const txs = [...BASE, r, diff(r.id, 500)]
+    const b = creditBill(txs, hb, TODAY)
+    expect(b.left).toBe(0)
+    expect(b.rows.every((x) => x.paid === x.due.amount)).toBe(true)
+    // 变异：差额校准又被当成没指名的还款往前顶 → 往后那期被提前还了 5 块，红
+    expect(b.prepaid).toBe(0)
+    owedOk(txs)
+  })
+  it('多付 2 块（利息 / 手续费）：本期全部还清，多的不顶到下一期', () => {
+    // 变异：不并差额 → 多的 2 块顶到 1/8 那期（prepaid = 200），红
+    const r = repay(TODAY, picked + 200, [NOV24.id, DEC1.id])
+    const txs = [...BASE, r, diff(r.id, -200)]
+    const b = creditBill(txs, hb, TODAY)
+    expect(b.left).toBe(0)
+    expect(b.prepaid).toBe(0)
+    owedOk(txs)
+  })
+  it('点进这笔还款改勾选：它和它的差额一起当不存在，和删了再看一样', () => {
+    const r = repay(TODAY, picked - 500, [NOV24.id, DEC1.id])
+    const d = diff(r.id, 500)
+    const editing = creditBill([...BASE, r, d], hb, TODAY, r.id)
+    const without = creditBill(BASE, hb, TODAY)
+    expect(editing.total).toBe(without.total)
+    expect(editing.paid).toBe(without.paid)
+    expect(editing.prepaid).toBe(without.prepaid)
+  })
+  it('在流水页只删了那笔还款、差额校准留着：当普通校准算，账照样对得上', () => {
+    const r = repay(TODAY, picked - 500, [NOV24.id, DEC1.id])
+    owedOk([...BASE, diff(r.id, 500)])
+  })
+  it('不带差额的老还款照旧：少付就留着没还完的', () => {
+    const r = repay(TODAY, picked - 500, [NOV24.id, DEC1.id])
+    expect(creditBill([...BASE, r], hb, TODAY).left).toBe(500)
+  })
+})
+
+describe('存取', () => {
+  it('备份校验：「算本期 / 算下期」只收 0、1 或空，老备份没有这一列按空算', async () => {
+    const { validateImport } = await import('./validate')
+    const snap = (t: Partial<Transaction>) => ({ accounts: ACCS, categories: [{ id: '00000000-0000-4000-8000-0000000000c1', kind: 'expense' as const, parent_id: null, name: '日常开支', icon: null, sort: 1, is_archived: false, note: null }], transactions: [tx(t)], facade_adjusts: [], meter_readings: [] })
+    expect(validateImport(snap({ due_shift: 1 })).transactions[0].due_shift).toBe(1)
+    expect(validateImport(snap({})).transactions[0].due_shift).toBeNull()
+    expect(() => validateImport(snap({ due_shift: 2 }))).toThrow(/算本期/)
+  })
+  it('编辑页改一笔白条支出：把定过的「算本期 / 算下期」带回去（不然 api 写 null 抹掉）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../pages/Entry.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('due_shift: dueShift,')
+    expect(src).toContain('editing.date === date && editing.account_id === accountId ? (editing.due_shift ?? null) : null')
+  })
+})

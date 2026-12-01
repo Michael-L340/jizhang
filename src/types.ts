@@ -80,6 +80,12 @@ export interface Transaction {
    * 余额照常（钱确实进出了）。统计一律走 compute.netFlow 换算，别自己判。null / false = 普通收支。
    */
   is_offset: boolean | null
+  /**
+   * 0015：白条订单「算本期 / 算下期」。本期还过款之后才下的单，App 标「可能算下期」，用户逐笔定：
+   * 0 = 算本期（提醒不再出现），1 = 算下期（整单顺延一个还款日）。null / 没有 = 没定过，照旧（compute.deferOf）。
+   * 可选字段：新建记录不用写；**编辑页改一笔支出时要原样带回去**，不然 api 写 null 就把用户定的抹了。
+   */
+  due_shift?: number | null
   created_at: string // ISO
   /**
    * 内部用，**不存库**：compute.netBook 把「指定了抵哪一笔」的抵消挪到那一笔的日子和分类上时，

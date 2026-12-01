@@ -7,7 +7,7 @@ import { DatePicker } from '../components/DatePicker'
 import { Keypad } from '../components/Keypad'
 import { OffsetPicker } from '../components/OffsetPicker'
 import { Switch } from '../components/Switch'
-import { categoryKindOf, childOrderByUse, installmentPlan, offsetLinkOf, paidThisCycle, pickCategoryId, rootOrderByUse, splitAccounts } from '../lib/compute'
+import { categoryKindOf, childOrderByUse, deferOf, installmentPlan, offsetLinkOf, pickCategoryId, rootOrderByUse, splitAccounts } from '../lib/compute'
 import { fmtDateRel, nowIso, today } from '../lib/date'
 import { outerList } from '../lib/facade'
 import { loadLocal, saveLocal } from '../lib/hooks'
@@ -326,7 +326,10 @@ export function Entry() {
   // 按当前类型看字段：转账只看两头，其余只看 accountId。三个字段一起看的话，上一笔记在白条上的记忆（mem.accountId）
   // 会让一笔藏起来的银行转账被当成「涉及白条」，按钮不显示、一保存 hidden 就被清成 null，这笔悄悄回到外页面
   const involvesCredit = type === 'transfer' ? credits.some((c) => c.id === fromId || c.id === toId) : credits.some((c) => c.id === accountId)
-  const defer = creditAcc ? paidThisCycle({ date }, creditAcc, txs) : false
+  // 白条订单「算本期 / 算下期」（0015）：只有改的是同一个账户、同一天下的同一类支出才原样留着——
+  // 改了日期或账户，「本期还过款之后才下的单」这个判断就变了，用户定的不再算数，清掉让它重新提醒
+  const dueShift = editing && editing.type === 'expense' && type === 'expense' && editing.date === date && editing.account_id === accountId ? (editing.due_shift ?? null) : null
+  const defer = creditAcc ? deferOf({ date, due_shift: dueShift }, creditAcc, txs, undefined) : false
   const plan = onCredit && cents > 0 && instOk ? installmentPlan({ date, amount: cents, installments: instN }, creditAcc?.repay_day ?? null, defer) : null
 
   // ---- 抵消抵哪一笔 ----
@@ -436,6 +439,8 @@ export function Entry() {
       settles: offset && catSide ? (linkId ? [linkId] : null) : editing?.is_offset ? null : (editing?.settles ?? null),
       // canHide 而不是 !involvesCredit：里页面开了「外面隐藏」、切走 60 秒退回外页面再存，不能存成藏起来的
       hidden: hidden && canHide ? true : null, is_offset: offset && catSide !== null ? true : null,
+      // 不带回去的话 api 写 null，用户在白条面板定的「算本期 / 算下期」就被抹了
+      due_shift: dueShift,
       created_at: editing?.created_at ?? nowIso(),
     }
     const ok = editing ? await editTx(tx) : await addTx(tx)

@@ -715,6 +715,27 @@ export function paidThisCycle(t: Pick<Transaction, 'date'>, acc: Account, txs: T
   )
 }
 
+/**
+ * 这一单要不要整单顺延一个还款日。用户逐笔定过的（0015 `due_shift`，2026-12-01）听用户的：
+ * 1 = 算下期、0 = 算本期；没定过的照旧走 paidThisCycle（京东那个开关）。
+ */
+export function deferOf(t: Pick<Transaction, 'date' | 'due_shift'>, acc: Account, txs: Transaction[], ignoreRepayId?: string): boolean {
+  if (acc.repay_day === null) return false
+  if (t.due_shift === 1) return true
+  if (t.due_shift === 0) return false
+  return paidThisCycle(t, acc, txs, ignoreRepayId)
+}
+
+/**
+ * 「还款差额」那条校准挂在哪笔还款上（2026-12-01，用户选的「甲」）：金额和勾的对不上、用户说「不用还了 / 是利息」时，
+ * 勾上的全部算还清，差额记一条这个白条上的校准，settles 存那笔还款的 id。
+ * 只认白条上的校准、settles 指着一笔还进这个白条的转账；对不上就当普通校准。
+ */
+export function repayDiffOf(t: Transaction, acc: Account, repayIds: ReadonlySet<string>): string | null {
+  if (t.type !== 'adjust' || t.account_id !== acc.id || !t.settles?.length) return null
+  return repayIds.has(t.settles[0]) ? t.settles[0] : null
+}
+
 /** 一期相对「本期」的位置 */
 export type DueState = 'overdue' | 'current' | 'upcoming'
 
@@ -787,18 +808,28 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
 
   const flat: { tx: Transaction; due: Installment; selectable: boolean }[] = []
   const repayDates: string[] = []
+  // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
+  // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
+  const repayIds = new Set(txs.filter((t) => t.type === 'transfer' && t.to_account_id === acc.id).map((t) => t.id))
+  const diffOf = new Map<string, number>()
+  for (const t of txs) {
+    const r = repayDiffOf(t, acc, repayIds)
+    if (r) diffOf.set(r, (diffOf.get(r) ?? 0) + t.amount)
+  }
   /** 没指明结清哪几单的还款，排队从最早一期往后顶 */
   let pool = 0
   for (const t of txs) {
     if (t.type === 'transfer' && t.to_account_id === acc.id) {
       if (t.id === ignoreRepayId) continue
       const allocated = (t.settles ?? []).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
-      pool += Math.max(0, t.amount - allocated)
+      pool += Math.max(0, t.amount + (diffOf.get(t.id) ?? 0) - allocated)
       if (prevDue !== null && t.date > prevDue && t.date <= dueDate!) repayDates.push(t.date)
       continue
     }
     // 白条上的退款（income）和往上校准（adjust 为正）也抵欠款：当作没指名的还款往前顶，
     // 否则账户标题的「欠 ¥X」和面板的「本期该还」对不上
+    // 挂在还款上的差额已经并进那笔还款了（改那笔还款时连它一起当不存在）
+    if (repayDiffOf(t, acc, repayIds)) continue
     if (t.account_id === acc.id && (t.type === 'income' || (t.type === 'adjust' && t.amount > 0))) {
       pool += t.amount
       continue
@@ -808,7 +839,7 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     // 到期日先定死（只看原始流水），再去做还款往前顶，两步不互相咬
     // ignoreRepayId 也要传进去：点一笔还款进去改勾选时，看到的必须是「当它不存在」的账单，
     // 到期日同样得当它不存在——否则「改」和「删了再看」两条路会给出不同的排期
-    for (const due of installmentPlan(t, acc.repay_day, paidThisCycle(t, acc, txs, ignoreRepayId))) flat.push({ tx: t, due, selectable })
+    for (const due of installmentPlan(t, acc.repay_day, deferOf(t, acc, txs, ignoreRepayId))) flat.push({ tx: t, due, selectable })
   }
 
   // 到期日从早到晚排队，同一天按下单先后。往前顶就是按这个顺序发钱
@@ -837,7 +868,8 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
             ? 'current'
             : 'upcoming'
     // 只对有还款日的账户判：先用后付逐笔扣，没有「账单周期」这回事
-    const afterRepay = state !== 'upcoming' && f.due.seq === 1 && repayDates.some((d) => d < f.tx.date)
+    // 用户已经定过「算本期 / 算下期」的不再提醒
+    const afterRepay = state !== 'upcoming' && f.due.seq === 1 && f.tx.due_shift == null && repayDates.some((d) => d < f.tx.date)
     const row: BillRow = { ...f, state, paid, afterRepay }
     if (state === 'upcoming') upcoming.push(row)
     // 逾期但已经还完的不再列出来，否则拖过一年账单里会堆着十二行早就还清的历史。
