@@ -24,15 +24,54 @@ export function netFlow(t: Transaction): Transaction {
   return { ...t, type: t.type === 'income' ? 'expense' : 'income', amount: -t.amount }
 }
 
-/** netFlow 的反操作：换过的那笔换回原始的样子。原始流水原样返回 */
+/** netFlow 的反操作：换过的那笔换回原始的样子（被 netBook 挪过日子、分类的也还原）。原始流水原样返回 */
 export function rawFlow(t: Transaction): Transaction {
   if (t.is_offset !== true || !isFlow(t) || t.amount >= 0) return t
-  return { ...t, type: t.type === 'income' ? 'expense' : 'income', amount: -t.amount }
+  const { booked, ...rest } = t
+  const back: Transaction = { ...rest, type: t.type === 'income' ? 'expense' : 'income', amount: -t.amount }
+  return booked ? { ...back, date: booked.date, category_id: booked.category_id } : back
 }
 
-/** 整本换成统计口径。没有抵消的记录时原样返回同一个数组 */
+/**
+ * 「抵消」可以指定抵的是哪一笔（用户 2026-12-01：「被抵消的那一天流水就平滑了」）。
+ * 借用 `settles` 这一列存那一笔的 id（不加列、不迁移）：settles 本来只认「转进白条的转账」
+ * （compute.settledIds / creditBill 都只读转账上的），收支上的 settles 它们一律不看，两边不打架。
+ * 回退到旧版本：旧代码不认这个，就当没指定（算在退款当天）。
+ */
+export function offsetLinkOf(t: Pick<Transaction, 'type' | 'is_offset' | 'settles'>): string | null {
+  return t.is_offset === true && (t.type === 'expense' || t.type === 'income') && t.settles?.length ? t.settles[0] : null
+}
+
+/**
+ * 指定的那一笔，而且对得上才算：在这本账里（外页面下藏起来的不算）、是另一边的普通收支
+ * （退款抵的是支出、垫付抵的是收入），自己不是抵消。对不上（删了、改了类型）就当没指定。
+ * t 是原始那笔（没换过的）。
+ */
+export function offsetOriginOf(t: Transaction, byId: ReadonlyMap<string, Transaction>): Transaction | null {
+  const id = offsetLinkOf(t)
+  if (!id) return null
+  const o = byId.get(id)
+  if (!o || o.id === t.id || o.is_offset === true) return null
+  return o.type === (t.type === 'income' ? 'expense' : 'income') ? o : null
+}
+
+/** 钱真正进出账户的那天：被 netBook 挪过的抵消读 booked，其余就是 date。余额曲线、记账延迟用它 */
+export const bookedDate = (t: Pick<Transaction, 'date' | 'booked'>): string => t.booked?.date ?? t.date
+
+/**
+ * 整本换成统计口径。没有抵消的记录时原样返回同一个数组。
+ * 指定了抵哪一笔的抵消，再挪到那一笔的日子和分类上（统计、日历、趋势、月合计都跟着算回那一天）；
+ * 真正的日子留在 booked 里。余额不受影响（金额不变），余额曲线按 bookedDate 排。
+ */
 export function netBook(txs: Transaction[]): Transaction[] {
-  return txs.some((t) => netFlow(t) !== t) ? txs.map(netFlow) : txs
+  if (!txs.some((t) => netFlow(t) !== t)) return txs
+  const byId = new Map(txs.map((t) => [t.id, t]))
+  return txs.map((t) => {
+    const n = netFlow(t)
+    if (n === t) return t
+    const o = offsetOriginOf(t, byId)
+    return o ? { ...n, date: o.date, category_id: o.category_id ?? n.category_id, booked: { date: t.date, category_id: t.category_id } } : n
+  })
 }
 
 /** 这一笔该挂哪一边的分类：普通收支 = 自己的类型，抵消的那笔 = 另一边。转账、校准没有分类 */
@@ -326,7 +365,9 @@ export function balanceSeries(
   keys: string[],
   unit: Unit,
 ): { total: number[]; byAccount: Record<string, number[]> } {
-  const sorted = [...txs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  // 余额按钱真正到账那天走：指定了抵哪一笔的抵消在统计里挪到了那一笔的日子，曲线不跟着挪
+  const dayOf = (t: Transaction) => bookedDate(t)
+  const sorted = [...txs].sort((a, b) => (dayOf(a) < dayOf(b) ? -1 : dayOf(a) > dayOf(b) ? 1 : 0))
   const running: Record<string, number> = {}
   const byAccount: Record<string, number[]> = {}
   for (const a of accounts) {
@@ -337,7 +378,7 @@ export function balanceSeries(
   let i = 0
   for (const k of keys) {
     const end = bucketEnd(k, unit)
-    while (i < sorted.length && sorted[i].date <= end) {
+    while (i < sorted.length && dayOf(sorted[i]) <= end) {
       applyTx(sorted[i], running)
       i++
     }
@@ -423,25 +464,43 @@ export function lastCheck(txs: Transaction[], accountId: string): string | null 
   return best
 }
 
-/** 流水按日期分组（降序），附每日收支小计 */
-export function groupByDay(txs: Transaction[]): { date: string; items: Transaction[]; expense: number; income: number }[] {
+/**
+ * 流水按日期分组（降序），附每日收支小计。
+ * 小计按抵消后算，列表那一行照旧显示原样。指定了抵哪一笔的抵消，那一行还列在自己那天（钱真正到账的日子），
+ * 小计却算回那一笔的那天（用户 2026-12-01 选的「方案1」：和首页日历、统计页对得上）。
+ *
+ * 只看一个月时，退款和它抵的那一笔可能不在同一个月：12 月退的 11 月的东西，看 12 月时 12/1 的小计不该扣它，
+ * 看 11 月时 11/26 的小计要扣它——可它不在 11 月的列表里。所以：
+ *   pool = 除了「哪个月」之外、别的条件都一样筛出来的那些（筛选、搜索照样管），小计从这里面算；
+ *   book = 找「抵的是哪一笔」用的整本账（当前模式的）。
+ * 小计只落在列表里有的日子上；算回去的那天不在列表里（那一笔被筛选筛掉了），这一笔就不进任何一天的小计。
+ * 两个都不传 = 就用列表本身（老用法）。
+ */
+export function groupByDay(
+  txs: Transaction[],
+  opts: { pool?: readonly Transaction[]; book?: readonly Transaction[] } = {},
+): { date: string; items: Transaction[]; expense: number; income: number }[] {
   const map = new Map<string, Transaction[]>()
   for (const t of txs) {
     const arr = map.get(t.date)
     if (arr) arr.push(t)
     else map.set(t.date, [t])
   }
+  const byId = new Map((opts.book ?? txs).map((t) => [t.id, t]))
+  const sums = new Map<string, { expense: number; income: number }>()
+  for (const raw of opts.pool ?? txs) {
+    const t = netFlow(raw)
+    if (t.type !== 'expense' && t.type !== 'income') continue
+    const day = t === raw ? raw.date : (offsetOriginOf(raw, byId)?.date ?? raw.date)
+    const s = sums.get(day) ?? { expense: 0, income: 0 }
+    s[t.type] += t.amount
+    sums.set(day, s)
+  }
   const days = [...map.keys()].sort().reverse()
   return days.map((date) => {
     const items = map.get(date)!.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
-    let expense = 0
-    let income = 0
-    for (const raw of items) {
-      const t = netFlow(raw) // 每天小计按抵消后算，列表那一行照旧显示原样
-      if (t.type === 'expense') expense += t.amount
-      if (t.type === 'income') income += t.amount
-    }
-    return { date, items, expense, income }
+    const s = sums.get(date) ?? { expense: 0, income: 0 }
+    return { date, items, expense: s.expense, income: s.income }
   })
 }
 

@@ -16,7 +16,7 @@
 //   · 离线记的账联网后补传，created_at 是记账时本机填的（api.txToRow 带着它上去），不会挤进同一分钟，不会被误伤。
 // 数的是整本账、不分类型（导入的转账、校准也在那一分钟里），不是只数这段时间的收支：
 // 选「本月」时一个月里只落了几笔导入的账，光数这几笔永远到不了 20。
-import { isFlow } from '../compute'
+import { bookedDate, isFlow } from '../compute'
 import { daysBetween } from '../date'
 import type { Transaction } from '../../types'
 import { rangeSpan } from './span'
@@ -71,7 +71,9 @@ export function delayStats(txs: Transaction[], start: string, end: string): Dela
   let skipped = 0
   let imported = 0
   const batch = importMinutes(txs)
-  for (const t of txs) {
+  for (const x of txs) {
+    // 记账延迟看的是「记的那天」：指定了抵哪一笔的抵消在统计里被挪到那一笔的日子，这里换回自己的
+    const t = x.booked ? { ...x, date: bookedDate(x) } : x
     if (!isFlow(t) || t.date < start || t.date > end) continue
     const at = bjDateHour(t.created_at)
     if (at && batch.has(Math.floor(Date.parse(t.created_at) / MINUTE_MS))) {

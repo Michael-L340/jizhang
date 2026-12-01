@@ -5,11 +5,15 @@ import { AccountIcon } from '../components/AccountIcon'
 import { ChipGroup } from '../components/ChipGroup'
 import { DatePicker } from '../components/DatePicker'
 import { Keypad } from '../components/Keypad'
-import { categoryKindOf, childOrderByUse, installmentPlan, paidThisCycle, pickCategoryId, rootOrderByUse, splitAccounts } from '../lib/compute'
+import { OffsetPicker } from '../components/OffsetPicker'
+import { Switch } from '../components/Switch'
+import { categoryKindOf, childOrderByUse, installmentPlan, offsetLinkOf, paidThisCycle, pickCategoryId, rootOrderByUse, splitAccounts } from '../lib/compute'
 import { fmtDateRel, nowIso, today } from '../lib/date'
+import { outerList } from '../lib/facade'
 import { loadLocal, saveLocal } from '../lib/hooks'
 import { newId } from '../lib/id'
 import { fmtYuan, parseYuan } from '../lib/money'
+import { offsetLinks } from '../lib/offsetLink'
 import { useActiveAccounts, useStore } from '../lib/store'
 import type { Account, Transaction, TxType } from '../types'
 
@@ -150,6 +154,11 @@ export function Entry() {
   const [hidden, setHidden] = useState(false)
   // 0012「抵消」：勾上后分类从另一边选（收入挂支出分类、支出挂收入分类），见 compute.netFlow
   const [offset, setOffset] = useState(false)
+  // 抵消抵的是哪一笔（2026-12-01，存在 settles 里，见 compute.offsetLinkOf）。null = 没指定，算在这笔自己那天
+  const [linkId, setLinkId] = useState<string | null>(null)
+  const [pickOpen, setPickOpen] = useState(false)
+  // 右下角「⋯」：「抵消」「外面隐藏」两个开关收在这里（用户 2026-12-01 看原型定的）
+  const [menuOpen, setMenuOpen] = useState(false)
   // 白条分期：只在「支出 + 账户是白条」时出现并生效
   const [inst, setInst] = useState('1')
   const [customInst, setCustomInst] = useState('')
@@ -193,6 +202,7 @@ export function Entry() {
     setNote(source.note ?? '')
     setHidden(!copying && Boolean(source.hidden))
     setOffset(source.is_offset === true)
+    setLinkId(source.is_offset === true ? offsetLinkOf(source) : null)
     setMore(Boolean(source.note) || (!copying && source.date !== today()))
     if (source.installments) {
       const n = String(source.installments)
@@ -318,12 +328,63 @@ export function Entry() {
   const defer = creditAcc ? paidThisCycle({ date }, creditAcc, txs) : false
   const plan = onCredit && cents > 0 && instOk ? installmentPlan({ date, amount: cents, installments: instN }, creditAcc?.repay_day ?? null, defer) : null
 
+  // ---- 抵消抵哪一笔 ----
+  // 候选和「已退」都只看当前模式那本账：外页面下藏起来的那笔不能出现，藏起来的退款也不能算进「已退」
+  const vtxs = useMemo(() => outerList(txs, accounts, mode), [txs, accounts, mode])
+  const catMap = useMemo(() => new Map(cats.map((c) => [c.id, c])), [cats])
+  const accMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
+  const linkSide: 'expense' | 'income' | null = offset && catSide ? catSide : null
+  const linked = useMemo(
+    () => (linkSide && linkId ? vtxs.find((t) => t.id === linkId && t.type === linkSide && t.is_offset !== true) ?? null : null),
+    [linkSide, linkId, vtxs],
+  )
+  // 那一笔还剩多少能抵：减掉别的抵消已经抵掉的（编辑的正是其中一笔时，不算它自己）
+  const linkLeft = useMemo(() => {
+    if (!linked) return 0
+    const taken = offsetLinks(vtxs).takenOf.get(linked.id) ?? 0
+    const self = editing && editing.is_offset && offsetLinkOf(editing) === linked.id ? editing.amount : 0
+    return linked.amount - (taken - self)
+  }, [linked, vtxs, editing])
+  // 「同一类」：选了二级就是它；只选了一级就是一级和它下面的二级；收入就是那一个
+  const sameIds = useMemo(() => {
+    if (linkSide === 'income') return incomeCatId ? new Set([incomeCatId]) : null
+    if (childId) return new Set([childId])
+    if (parentId) return new Set([parentId, ...cats.filter((c) => c.parent_id === parentId).map((c) => c.id)])
+    return null
+  }, [linkSide, incomeCatId, childId, parentId, cats])
+  const sameLabel = linkSide === 'income' ? (catMap.get(incomeCatId ?? '')?.name ?? '') : (catMap.get(childId ?? '')?.name ?? catMap.get(parentId ?? '')?.name ?? '')
+  const linkName = (t: Transaction) => {
+    const c = t.category_id ? catMap.get(t.category_id) : undefined
+    return t.note || c?.name || '未分类'
+  }
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
+  // 金额左边那一行：现在选的是什么（抵消选好了就写抵的是哪一笔）
+  const summary =
+    type === 'transfer'
+      ? [accMap.get(fromId ?? '')?.name, accMap.get(toId ?? '')?.name].filter(Boolean).join(' → ')
+      : linked
+        ? `抵 ${md(linked.date)} ${linkName(linked)}`
+        : catSide === 'expense'
+          ? [catMap.get(parentId ?? '')?.name, catMap.get(childId ?? '')?.name].filter(Boolean).join(' · ')
+          : catSide === 'income'
+            ? (catMap.get(incomeCatId ?? '')?.name ?? '')
+            : ''
+  const canOffset = type === 'expense' || type === 'income'
+  const canHide = mode === 'inner' && !involvesCredit
+  function toggleOffset(on: boolean) {
+    setOffset(on)
+    setLinkId(null)
+    setAdding(false)
+  }
+
   function validate(): string | null {
     if (type !== 'adjust' && cents <= 0) return '请输入金额'
+    if (!linked) {
     if (catSide === 'expense' && !parentId) return '请选择用途'
 
     if (catSide === 'expense' && children.length > 0 && !childId) return '请选择二级分类'
     if (catSide === 'income' && !incomeCatId) return '请选择收入分类'
+    }
     if (type === 'transfer' && (!fromId || !toId)) return '请选择账户'
     if (type === 'transfer' && fromId === toId) return '转出和转入账户不能相同'
     if (onCredit && !instOk) return `分期期数要是 1 到 ${INST_MAX} 的整数`
@@ -352,12 +413,16 @@ export function Entry() {
       amount: type === 'adjust' ? cents : Math.abs(cents),
       account_id: type === 'transfer' ? (fromId as string) : accountId,
       to_account_id: type === 'transfer' ? toId : null,
-      category_id: catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
+      // 指定了抵哪一笔：分类跟着那一笔（统计里也按它的分类算，见 compute.netBook）
+      category_id: linked ? (linked.category_id ?? (catSide === 'expense' ? childId ?? parentId : incomeCatId)) : catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
       note: note.trim() || null,
       installments: onCredit ? instN : null,
       // 结清关系在账户页那个面板里改，这一页不显示它。这里必须原样带回去——
       // 写 null 的话，从流水点开一笔还款只改了个金额，勾过的结清就被悄悄抹掉了
-      settles: editing?.settles ?? null,
+      // 抵消的话这一列存「抵的是哪一笔」（compute.offsetLinkOf）；原来是抵消、现在不是了，就清掉。
+      // 存 linkId 不存 linked：那一笔在这本账里看不见时（外页面下它藏起来了、或者被删了）linked 是空的，
+      // 只改了个备注就把指定关系抹掉不行。用户点 ✕、关抵消、换类型都会把 linkId 清成 null
+      settles: offset && catSide ? (linkId ? [linkId] : null) : editing?.is_offset ? null : (editing?.settles ?? null),
       hidden: hidden && !involvesCredit ? true : null, is_offset: offset && catSide !== null ? true : null,
       created_at: editing?.created_at ?? nowIso(),
     }
@@ -387,7 +452,9 @@ export function Entry() {
     }
     const catName =
       (offset && catSide ? '抵消 · ' : '') +
-      (catSide === 'expense'
+      (linked
+        ? `抵 ${md(linked.date)} ${linkName(linked)}`
+        : catSide === 'expense'
         ? [parents.find((p) => p.id === parentId)?.name, children.find((c) => c.id === childId)?.name].filter(Boolean).join('/')
         : catSide === 'income'
           ? incomeCats.find((c) => c.id === incomeCatId)?.name ?? ''
@@ -405,6 +472,7 @@ export function Entry() {
     setInst('1') // 期数也复位：上一笔分 12 期，下一笔 30 元外卖不该跟着摊成 12 个月
     setCustomInst('')
     setMore(false)
+    setLinkId(null)
   }
 
   async function del() {
@@ -451,7 +519,10 @@ export function Entry() {
                 onClick={() => {
                   setType(o.id)
                   // 换了类型，「抵消」的意思跟着反过来，别带过去
-                  if (o.id !== type) setOffset(false)
+                  if (o.id !== type) {
+                    setOffset(false)
+                    setLinkId(null)
+                  }
                   setAdding(false)
                 }}
               >
@@ -462,6 +533,8 @@ export function Entry() {
         </div>
 
         <div className="flex items-end justify-end gap-2 py-3 min-h-16">
+          {/* 左边原来空着：写上现在选的是什么，抵消选好了写抵的是哪一笔（用户 2026-12-01 看原型定的） */}
+          <span className="flex-1 min-w-0 truncate text-sm text-muted pb-1.5">{summary}</span>
           {type === 'adjust' ? (
             <button type="button" className="chip" onClick={() => setNeg(!neg)}>
               {neg ? '−' : '+'}
@@ -478,9 +551,40 @@ export function Entry() {
 
 
         {/* 「抵消」亮着时分类是另一边的，上面只留一行标题说明在扣哪边（开关本身在底下那排胶囊里） */}
-        {offset && catSide ? <div className="text-xs text-muted mb-1">{catSide === 'expense' ? '从哪类支出里扣' : '从哪类收入里扣'}</div> : null}
+        {linkSide ? (
+          linked ? (
+            <div className="mb-3">
+              <div className="w-full rounded-xl px-3 py-2.5 flex items-center gap-3 bg-brand-soft border border-brand">
+                <button type="button" className="flex-1 min-w-0 text-left" onClick={() => setPickOpen(true)}>
+                  <span className="block text-xs text-muted">抵这一笔 · 分类跟着它</span>
+                  <span className="block text-[14px] truncate">
+                    {linkName(linked)} · {md(linked.date)}
+                    {linked.category_id && catMap.get(linked.category_id) && linked.note ? ` · ${catMap.get(linked.category_id)!.name}` : ''}
+                  </span>
+                </button>
+                <span className={`num text-[15px] shrink-0 ${linked.type === 'expense' ? 'text-expense' : 'text-income'}`}>
+                  {linked.type === 'expense' ? '-' : '+'}
+                  {fmtYuan(linked.amount)}
+                </span>
+                <button type="button" className="text-muted text-lg px-1 shrink-0" aria-label="不抵这一笔" onClick={() => setLinkId(null)}>
+                  ✕
+                </button>
+              </div>
+              {linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">这一笔之前已经{linked.type === 'expense' ? '退过' : '扣过'} ¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
+              {cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">比这一笔{linkLeft < linked.amount ? '剩下' : ''}的 ¥{fmtYuan(Math.max(0, linkLeft))} 还多，确定没输错？</div> : null}
+            </div>
+          ) : (
+            <button type="button" className="w-full rounded-xl bg-card border border-line px-3 py-2.5 mb-2 flex items-center justify-between text-sm" onClick={() => setPickOpen(true)}>
+              <span>
+                抵哪一笔{linkSide === 'expense' ? '支出' : '收入'} <span className="text-muted">· 可不选</span>
+              </span>
+              <span className="text-brand-ink">选 ›</span>
+            </button>
+          )
+        ) : null}
+        {offset && catSide && !linked ? <div className="text-xs text-muted mb-1">{catSide === 'expense' ? '从哪类支出里扣' : '从哪类收入里扣'}</div> : null}
 
-        {catSide === 'expense' ? (
+        {catSide === 'expense' && !linked ? (
           <>
             <ChipGroup options={parents.map((p) => ({ id: p.id, label: p.name, icon: p.icon }))} value={parentId} onChange={pickParent} className="mb-2" />
             <div className="rounded-xl bg-card border border-line p-2 mb-3">
@@ -497,7 +601,7 @@ export function Entry() {
           </>
         ) : null}
 
-        {catSide === 'income' ? (
+        {catSide === 'income' && !linked ? (
           <div className="rounded-xl bg-card border border-line p-2 mb-3">
             <ChipGroup
               options={incomeCats.map((c) => ({ id: c.id, label: c.name }))}
@@ -571,26 +675,61 @@ export function Entry() {
           <button type="button" className={`chip ${date !== today() ? 'on' : ''}`} onClick={() => setDateOpen(true)}>
             {fmtDateRel(date)}
           </button>
-          <button type="button" className={`chip flex-1 text-left truncate ${note ? '' : 'text-muted'}`} onClick={toggleNote}>
+          <button type="button" className={`chip flex-1 min-w-0 text-left truncate ${note ? '' : 'text-muted'}`} onClick={toggleNote}>
             {note || '备注（可不填）'}
           </button>
-          {type === 'expense' || type === 'income' ? (
-            <button
-              type="button"
-              className={`chip ${offset ? 'on' : 'text-muted'}`}
-              title={type === 'income' ? '不算收入，从支出里扣（退款）' : '不算支出，从收入里扣（垫付）'}
-              onClick={() => {
-                setOffset((v) => !v)
-                setAdding(false)
-              }}
-            >
+          {/* 「抵消」「外面隐藏」收进「⋯」；开着的在这里露一个亮着的胶囊，点它就关（用户 2026-12-01 看原型定的） */}
+          {offset && canOffset ? (
+            <button type="button" className="chip on shrink-0" onClick={() => toggleOffset(false)}>
               抵消
             </button>
           ) : null}
-          {mode === 'inner' && !involvesCredit ? (
-            <button type="button" className={`chip ${hidden ? 'on' : 'text-muted'}`} onClick={() => setHidden((v) => !v)}>
-              {hidden ? '外面隐藏 ·' : '外面隐藏'}
+          {hidden && canHide ? (
+            <button type="button" className="chip on shrink-0" onClick={() => setHidden(false)}>
+              外面隐藏
             </button>
+          ) : null}
+          {canOffset || canHide ? (
+            <span className="relative shrink-0">
+              <button type="button" className="chip" style={{ padding: '8px 12px' }} aria-label="更多" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+                ⋯
+              </button>
+              {menuOpen ? (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
+                  <div className="absolute right-0 bottom-11 z-40 w-60 bg-card rounded-2xl shadow-lg border border-line px-3.5 py-1">
+                    {canOffset ? (
+                      <div className="flex items-center justify-between gap-3 py-2.5">
+                        <span>
+                          抵消<span className="text-xs text-muted"> · {type === 'income' ? '退款' : '垫付'}</span>
+                        </span>
+                        <Switch
+                          on={offset}
+                          label="抵消"
+                          onChange={(v) => {
+                            toggleOffset(v)
+                            setMenuOpen(false)
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                    {canHide ? (
+                      <div className={`flex items-center justify-between gap-3 py-2.5 ${canOffset ? 'border-t border-line' : ''}`}>
+                        <span>外面隐藏</span>
+                        <Switch
+                          on={hidden}
+                          label="外面隐藏"
+                          onChange={(v) => {
+                            setHidden(v)
+                            setMenuOpen(false)
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+            </span>
           ) : null}
         </div>
         <div className={`expand ${more ? 'open' : ''}`}>
@@ -608,6 +747,24 @@ export function Entry() {
           }}
           onClose={() => setDateOpen(false)}
         />
+        {linkSide ? (
+          <OffsetPicker
+            open={pickOpen}
+            onClose={() => setPickOpen(false)}
+            list={vtxs}
+            side={linkSide}
+            sameIds={sameIds}
+            sameLabel={sameLabel}
+            chosenId={linkId}
+            selfId={editing?.id}
+            accounts={accMap}
+            categories={catMap}
+            onPick={(t) => {
+              setLinkId(t.id)
+              setPickOpen(false)
+            }}
+          />
+        ) : null}
       </div>
 
       <Keypad onInput={(k) => setAmount((a) => nextAmount(a, k))} onSave={save} saveLabel={editing ? '更新' : '保存'} disabled={busy} />

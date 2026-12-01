@@ -35,7 +35,8 @@ export function buildCsv(snap: Snapshot): string {
         t.installments ? `${t.installments}期` : '',
         // 结清的是哪几单对人没意义（一串 uuid），写单数就够；机器恢复走 JSON 不走 CSV
         // 「外面不显示」的记号不进 CSV：CSV 是给人看的，表头印着这个功能名等于自曝；机器恢复走 JSON，那边带着
-        t.settles?.length ? `${t.settles.length}单` : '',
+        // 收支上的 settles 是「抵消抵的是哪一笔」（2026-12-01），不是结清，这一列只写转账的
+        t.type === 'transfer' && t.settles?.length ? `${t.settles.length}单` : '',
         t.id,
       ].join(','),
     )

@@ -7,11 +7,12 @@ import { MonthPicker } from '../components/MonthPicker'
 import { Sheet } from '../components/Sheet'
 import { TxRow } from '../components/TxRow'
 import { TxSwipe } from '../components/TxSwipe'
-import { groupByDay, inMonth, monthSummary, monthTotals, splitAccounts } from '../lib/compute'
+import { groupByDay, inMonth, monthTotals, splitAccounts } from '../lib/compute'
 import type { Category } from '../types'
 import { searchSummary, searchTx, type SearchNames } from '../lib/search'
 import { fmtDateRel, fmtDateZh, fmtMonthZh, today } from '../lib/date'
 import { ALL_MONTHS, daysToShow, monthSections, PAGE_DAYS, ymFromQuery } from '../lib/ledger'
+import { offsetLinks } from '../lib/offsetLink'
 import { ledgerPosition } from '../lib/ledgerPosition'
 import { useAccountMap, useCategoryMap, useRecentState, useTabReset } from '../lib/hooks'
 import { outerBook, outerList } from '../lib/facade'
@@ -166,18 +167,22 @@ export function Ledger() {
   )
   const label = (c: Category) => (c.is_archived ? `${c.name}（已归档）` : c.name)
 
-  const list = useMemo(() => {
+  // 除了「哪个月」之外的条件都筛过的那些：每日小计从这里算（指定了抵哪一笔的抵消可能和那一笔不在同一个月，见 groupByDay）
+  const pool = useMemo(() => {
     // vtxs 已经是外页面的账本（藏了的记录整条不在），列表、合计、每日小计、搜索小计天然一个口径
     const base = searching ? searchTx(vtxs, q, names) : vtxs
     const rootOf = (id: string) => {
       const c = catMap.get(id)
       return c ? (c.parent_id ?? c.id) : undefined
     }
-    return base.filter((t) => (searching || all || inMonth(t, ym)) && matchesFilter(t, eff, rootOf, creditIds))
-  }, [vtxs, ym, all, eff, catMap, searching, q, names, creditIds])
+    return base.filter((t) => matchesFilter(t, eff, rootOf, creditIds))
+  }, [vtxs, eff, catMap, searching, q, names, creditIds])
+  const list = useMemo(() => (searching || all ? pool : pool.filter((t) => inMonth(t, ym))), [pool, searching, all, ym])
 
   const totalsByMonth = useMemo(() => monthTotals(otxs), [otxs])
-  const groups = useMemo(() => groupByDay(list), [list])
+  const groups = useMemo(() => groupByDay(list, { pool, book: vtxs }), [list, pool, vtxs])
+  // 抵消抵的是哪一笔、哪一笔被抵了多少：按这本账整本算（不按筛选后的 list），筛掉了那一笔标签照样在
+  const links = useMemo(() => offsetLinks(vtxs), [vtxs])
   // 全部模式（搜索也是跨月的）按月分节，每节开头一条月份标题；只看一个月时就一节、不要标题（顶上已经写着了）
   const sectioned = all || searching
   const shown = sectioned ? daysToShow(groups, limit, target) : groups.length
@@ -246,8 +251,10 @@ export function Ledger() {
   }, [target, groups, showToast, params])
   // 按筛选后的口径算。传全量 txs 的话，选了「微信」之后列表和每日小计都只剩微信，
   // 顶上这行却还是全月全账户的数，两个合计对不上会让人以为漏了记录。
-  // list 已经按 inMonth 过滤过，monthSummary 里那次判断只是冗余。
-  const sum = useMemo(() => monthSummary(list, ym), [list, ym])
+  // 直接把每日小计加起来：小计已经按「抵消」换算过（退款从支出里扣、不算收入），
+  // 指定了抵哪一笔的也算回了那一天。以前用 monthSummary(list) 吃原始流水，退款被算成收入，
+  // 和下面每天的小计对不上（2026-12-01 发现）。
+  const sum = useMemo(() => groups.reduce((s, g) => ({ expense: s.expense + g.expense, income: s.income + g.income }), { expense: 0, income: 0 }), [groups])
   const hits = useMemo(() => searchSummary(list), [list])
   const filtered = isFiltered(eff)
   // 「已筛选」后面把条件写出来，不然开着「只看藏起来的」看到 0 笔会以为记录丢了
@@ -418,7 +425,18 @@ export function Ledger() {
             <div className={`card mx-4 divide-y divide-line overflow-hidden ${target === g.date ? 'day-flash' : ''}`}>
               {g.items.map((t) => (
                 <TxSwipe key={t.id} tx={t}>
-                  <TxRow tx={t} accounts={accMap} categories={catMap} onClick={() => nav(`/add?id=${t.id}`)} />
+                  <TxRow
+                    tx={t}
+                    accounts={accMap}
+                    categories={catMap}
+                    onClick={() => nav(`/add?id=${t.id}`)}
+                    origin={links.originOf.get(t.id)}
+                    taken={links.takenOf.get(t.id)}
+                    onOrigin={() => {
+                      const o = links.originOf.get(t.id)
+                      if (o) gotoDay(o.date)
+                    }}
+                  />
                 </TxSwipe>
               ))}
             </div>

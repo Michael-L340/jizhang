@@ -12,6 +12,12 @@ interface Props {
   categories: Map<string, Category>
   onClick?: () => void
   showDate?: string
+  /** 这笔抵消抵的是哪一笔（lib/offset.offsetLinks，按当前模式那本账算的） */
+  origin?: Transaction | null
+  /** 这一笔被别的抵消抵掉了多少（分）：退款写「已退」，垫付写「已扣」 */
+  taken?: number
+  /** 点「抵 11/26 兰州拉面」跳到那一笔 */
+  onOrigin?: () => void
 }
 
 export function describeTx(tx: Transaction, accounts: Map<string, Account>, categories: Map<string, Category>) {
@@ -53,7 +59,7 @@ export function amountText(tx: Transaction): string {
   return fmtYuan(tx.amount)
 }
 
-export function TxRow({ tx, accounts, categories, onClick, showDate }: Props) {
+export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin }: Props) {
   const d = describeTx(tx, accounts, categories)
   const muted = tx.type === 'adjust' && tx.amount === 0
   return (
@@ -74,8 +80,22 @@ export function TxRow({ tx, accounts, categories, onClick, showDate }: Props) {
           {tx.is_offset && (tx.type === 'income' || tx.type === 'expense') ? (
             <span className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1">{tx.type === 'income' ? '抵支出' : '抵收入'}</span>
           ) : null}
+          {taken ? <span className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1">{tx.type === 'expense' ? '已退' : '已扣'} {fmtYuan(taken)}</span> : null}
         </span>
         <span className="block truncate text-xs text-muted">
+          {origin ? (
+            // 行本身是按钮，这里不能再套按钮：用 span 接点击、拦住冒泡（否则先打开了编辑页）
+            <span
+              role="link"
+              className="text-brand-ink"
+              onClick={(e) => {
+                e.stopPropagation()
+                onOrigin?.()
+              }}
+            >
+              抵 {Number(origin.date.slice(5, 7))}/{Number(origin.date.slice(8, 10))} {origin.note || describeTx(origin, accounts, categories).title} ›{' '}
+            </span>
+          ) : null}
           {showDate ? `${showDate} · ` : ''}
           {d.sub}
           {tx.note ? ` · ${tx.note}` : ''}

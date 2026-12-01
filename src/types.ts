@@ -81,6 +81,12 @@ export interface Transaction {
    */
   is_offset: boolean | null
   created_at: string // ISO
+  /**
+   * 内部用，**不存库**：compute.netBook 把「指定了抵哪一笔」的抵消挪到那一笔的日子和分类上时，
+   * 在这里留下它自己真正的日子和分类。余额曲线、记账延迟这些看「钱哪天到账」的地方读它（bookedDate），
+   * rawFlow 换回原始流水时用它还原。api / 备份 / 缓存都按列名取字段，不会把它写出去。
+   */
+  booked?: { date: string; category_id: string | null }
 }
 
 /**
