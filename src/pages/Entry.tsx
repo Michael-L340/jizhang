@@ -202,7 +202,8 @@ export function Entry() {
     setNote(source.note ?? '')
     setHidden(!copying && Boolean(source.hidden))
     setOffset(source.is_offset === true)
-    setLinkId(source.is_offset === true ? offsetLinkOf(source) : null)
+    // 再记一笔不带「抵哪一笔」（和不带「外面隐藏」、不带白条结清一样）：抄一笔退款多半是另一笔的退款
+    setLinkId(!copying && source.is_offset === true ? offsetLinkOf(source) : null)
     setMore(Boolean(source.note) || (!copying && source.date !== today()))
     if (source.installments) {
       const n = String(source.installments)
@@ -346,13 +347,15 @@ export function Entry() {
     return linked.amount - (taken - self)
   }, [linked, vtxs, editing])
   // 「同一类」：选了二级就是它；只选了一级就是一级和它下面的二级；收入就是那一个
+  // 已经选好了那一笔：分类那块收起来了，再点开时按那一笔的分类算「同一类」，不按藏在底下的旧选择
+  const sameCat = linked?.category_id ?? (linkSide === 'income' ? incomeCatId : (childId ?? parentId))
   const sameIds = useMemo(() => {
-    if (linkSide === 'income') return incomeCatId ? new Set([incomeCatId]) : null
-    if (childId) return new Set([childId])
-    if (parentId) return new Set([parentId, ...cats.filter((c) => c.parent_id === parentId).map((c) => c.id)])
-    return null
-  }, [linkSide, incomeCatId, childId, parentId, cats])
-  const sameLabel = linkSide === 'income' ? (catMap.get(incomeCatId ?? '')?.name ?? '') : (catMap.get(childId ?? '')?.name ?? catMap.get(parentId ?? '')?.name ?? '')
+    const c = sameCat ? catMap.get(sameCat) : undefined
+    if (!c) return null
+    if (c.kind === 'expense' && !c.parent_id) return new Set([c.id, ...cats.filter((x) => x.parent_id === c.id).map((x) => x.id)])
+    return new Set([c.id])
+  }, [sameCat, catMap, cats])
+  const sameLabel = catMap.get(sameCat ?? '')?.name ?? ''
   const linkName = (t: Transaction) => {
     const c = t.category_id ? catMap.get(t.category_id) : undefined
     return t.note || c?.name || '未分类'
@@ -377,13 +380,21 @@ export function Entry() {
     setAdding(false)
   }
 
-  function validate(): string | null {
-    if (type !== 'adjust' && cents <= 0) return '请输入金额'
-    if (!linked) {
+  function catProblem(): string | null {
     if (catSide === 'expense' && !parentId) return '请选择用途'
-
     if (catSide === 'expense' && children.length > 0 && !childId) return '请选择二级分类'
     if (catSide === 'income' && !incomeCatId) return '请选择收入分类'
+    return null
+  }
+  // 编辑一笔指定了抵哪一笔的抵消、那一笔这本账里看不见（外页面下藏着）：底下的分类选得不完整（比如那一笔的一级后来加了二级）
+  // 就照原样存，不拦着——只改个备注不该被逼着重选分类
+  const keepCat = !linked && linkSide !== null && linkId !== null && editing?.is_offset === true && offsetLinkOf(editing) === linkId
+
+  function validate(): string | null {
+    if (type !== 'adjust' && cents <= 0) return '请输入金额'
+    if (!linked && !keepCat) {
+      const p = catProblem()
+      if (p) return p
     }
     if (type === 'transfer' && (!fromId || !toId)) return '请选择账户'
     if (type === 'transfer' && fromId === toId) return '转出和转入账户不能相同'
@@ -414,7 +425,7 @@ export function Entry() {
       account_id: type === 'transfer' ? (fromId as string) : accountId,
       to_account_id: type === 'transfer' ? toId : null,
       // 指定了抵哪一笔：分类跟着那一笔（统计里也按它的分类算，见 compute.netBook）
-      category_id: linked ? (linked.category_id ?? (catSide === 'expense' ? childId ?? parentId : incomeCatId)) : catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
+      category_id: linked ? (linked.category_id ?? (catSide === 'expense' ? childId ?? parentId : incomeCatId)) : keepCat && catProblem() ? editing!.category_id : catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
       note: note.trim() || null,
       installments: onCredit ? instN : null,
       // 结清关系在账户页那个面板里改，这一页不显示它。这里必须原样带回去——
@@ -423,7 +434,8 @@ export function Entry() {
       // 存 linkId 不存 linked：那一笔在这本账里看不见时（外页面下它藏起来了、或者被删了）linked 是空的，
       // 只改了个备注就把指定关系抹掉不行。用户点 ✕、关抵消、换类型都会把 linkId 清成 null
       settles: offset && catSide ? (linkId ? [linkId] : null) : editing?.is_offset ? null : (editing?.settles ?? null),
-      hidden: hidden && !involvesCredit ? true : null, is_offset: offset && catSide !== null ? true : null,
+      // canHide 而不是 !involvesCredit：里页面开了「外面隐藏」、切走 60 秒退回外页面再存，不能存成藏起来的
+      hidden: hidden && canHide ? true : null, is_offset: offset && catSide !== null ? true : null,
       created_at: editing?.created_at ?? nowIso(),
     }
     const ok = editing ? await editTx(tx) : await addTx(tx)

@@ -9,7 +9,7 @@ import { TxRow } from '../components/TxRow'
 import { TxSwipe } from '../components/TxSwipe'
 import { groupByDay, inMonth, monthTotals, splitAccounts } from '../lib/compute'
 import type { Category } from '../types'
-import { searchSummary, searchTx, type SearchNames } from '../lib/search'
+import { searchTx, type SearchNames } from '../lib/search'
 import { fmtDateRel, fmtDateZh, fmtMonthZh, today } from '../lib/date'
 import { ALL_MONTHS, daysToShow, monthSections, PAGE_DAYS, ymFromQuery } from '../lib/ledger'
 import { offsetLinks } from '../lib/offsetLink'
@@ -180,7 +180,7 @@ export function Ledger() {
   const list = useMemo(() => (searching || all ? pool : pool.filter((t) => inMonth(t, ym))), [pool, searching, all, ym])
 
   const totalsByMonth = useMemo(() => monthTotals(otxs), [otxs])
-  const groups = useMemo(() => groupByDay(list, { pool, book: vtxs }), [list, pool, vtxs])
+  const groups = useMemo(() => groupByDay(list, { pool }), [list, pool])
   // 抵消抵的是哪一笔、哪一笔被抵了多少：按这本账整本算（不按筛选后的 list），筛掉了那一笔标签照样在
   const links = useMemo(() => offsetLinks(vtxs), [vtxs])
   // 全部模式（搜索也是跨月的）按月分节，每节开头一条月份标题；只看一个月时就一节、不要标题（顶上已经写着了）
@@ -255,7 +255,9 @@ export function Ledger() {
   // 指定了抵哪一笔的也算回了那一天。以前用 monthSummary(list) 吃原始流水，退款被算成收入，
   // 和下面每天的小计对不上（2026-12-01 发现）。
   const sum = useMemo(() => groups.reduce((s, g) => ({ expense: s.expense + g.expense, income: s.income + g.income }), { expense: 0, income: 0 }), [groups])
-  const hits = useMemo(() => searchSummary(list), [list])
+  // 搜索、筛选那一行的金额也是每天小计加起来（和 sum 一样），不再单独 searchSummary(list)：
+  // 指定了抵哪一笔的退款算回那一天，跨月时这个月不算它，单独算会和下面每天的小计、每节标题对不上
+  const hits = useMemo(() => ({ count: list.length, ...sum }), [list, sum])
   const filtered = isFiltered(eff)
   // 「已筛选」后面把条件写出来，不然开着「只看藏起来的」看到 0 笔会以为记录丢了
   const filterText = useMemo(() => describeFilter(eff, names, today().slice(0, 4)).join(' · '), [eff, names])

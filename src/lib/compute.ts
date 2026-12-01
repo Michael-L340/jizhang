@@ -471,14 +471,15 @@ export function lastCheck(txs: Transaction[], accountId: string): string | null 
  *
  * 只看一个月时，退款和它抵的那一笔可能不在同一个月：12 月退的 11 月的东西，看 12 月时 12/1 的小计不该扣它，
  * 看 11 月时 11/26 的小计要扣它——可它不在 11 月的列表里。所以：
- *   pool = 除了「哪个月」之外、别的条件都一样筛出来的那些（筛选、搜索照样管），小计从这里面算；
- *   book = 找「抵的是哪一笔」用的整本账（当前模式的）。
- * 小计只落在列表里有的日子上；算回去的那天不在列表里（那一笔被筛选筛掉了），这一笔就不进任何一天的小计。
- * 两个都不传 = 就用列表本身（老用法）。
+ *   pool = 除了「哪个月」之外、别的条件都一样筛出来的那些（筛选、搜索照样管），小计从这里面算，
+ *   「抵的是哪一笔」也只在 pool 里找：那一笔被筛选、搜索筛掉了，就当没指定、算在自己那天
+ *   （不然选了「微信」，11/26 只列着一笔 30 的，小计却是 -20：被筛掉的那笔 50 的退款扣在了它头上）。
+ * 小计只落在列表里有的日子上：算回去的那天在别的月份，看这个月时就不算它（看那个月时算）。
+ * 不传 pool = 就用列表本身（老用法）。
  */
 export function groupByDay(
   txs: Transaction[],
-  opts: { pool?: readonly Transaction[]; book?: readonly Transaction[] } = {},
+  opts: { pool?: readonly Transaction[] } = {},
 ): { date: string; items: Transaction[]; expense: number; income: number }[] {
   const map = new Map<string, Transaction[]>()
   for (const t of txs) {
@@ -486,9 +487,10 @@ export function groupByDay(
     if (arr) arr.push(t)
     else map.set(t.date, [t])
   }
-  const byId = new Map((opts.book ?? txs).map((t) => [t.id, t]))
+  const pool = opts.pool ?? txs
+  const byId = new Map(pool.map((t) => [t.id, t]))
   const sums = new Map<string, { expense: number; income: number }>()
-  for (const raw of opts.pool ?? txs) {
+  for (const raw of pool) {
     const t = netFlow(raw)
     if (t.type !== 'expense' && t.type !== 'income') continue
     const day = t === raw ? raw.date : (offsetOriginOf(raw, byId)?.date ?? raw.date)

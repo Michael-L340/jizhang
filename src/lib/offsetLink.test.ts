@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { balances, balanceSeries, groupByDay, monthTotals, netBook, netFlow, offsetLinkOf, rawFlow } from './compute'
 import { outerBook } from './facade'
 import { delayStats } from './more/delay'
+import { perDay, streakDays } from './more/habits'
+import { dropBig } from './trendFilter'
 import { offsetCandidates, offsetLinks } from './offsetLink'
 import type { SearchNames } from './search'
 import type { Account, Transaction } from '../types'
@@ -97,10 +99,20 @@ describe('流水页每天的小计（用户选的「方案1」：算回原来那
   })
   it('只看一个月：看 12 月时 12/1 不扣这 5 块，看 11 月时 11/26 扣（退款不在 11 月的列表里也要扣），和日历一样', () => {
     // 变异：groupByDay 只从列表本身算小计 → 11/26 是 23，红
-    const dec = groupByDay([DINNER, REFUND], { pool: BOOK, book: BOOK })
+    const dec = groupByDay([DINNER, REFUND], { pool: BOOK })
     expect(dec.find((x) => x.date === '2026-12-01')!.expense).toBe(4000)
-    const nov = groupByDay([NOODLE], { pool: BOOK, book: BOOK })
+    const nov = groupByDay([NOODLE], { pool: BOOK })
     expect(nov.find((x) => x.date === '2026-11-20')!.expense).toBe(1800)
+  })
+  it('筛选筛掉了那一笔（只看支付宝）：退款算在自己那天，不扣到那一天别的记录头上', () => {
+    // 11/20 支付宝还有一笔 30；拉面在微信。只看支付宝时 11/20 只列着 30，小计就该是 30，不能是 25
+    // 变异：「抵的是哪一笔」在整本账里找 → 11/20 是 2500，红
+    const COLA = tx('cola', '2026-11-20', 'expense', 3000, { account_id: 'zfb' })
+    const REFUND_ZFB = { ...REFUND, account_id: 'zfb' }
+    const pool = [COLA, REFUND_ZFB] // 只看支付宝
+    const g = groupByDay(pool, { pool })
+    expect(g.find((x) => x.date === '2026-11-20')!.expense).toBe(3000)
+    expect(g.find((x) => x.date === '2026-12-01')!.expense).toBe(-500)
   })
   it('编辑页：那一笔在这本账里看不见时（外页面下藏着），保存不能把指定关系抹掉', () => {
     const src = readFileSync(new URL('../pages/Entry.tsx', import.meta.url), 'utf8')
@@ -137,5 +149,27 @@ describe('挑哪一笔、标签', () => {
     expect(offsetLinkOf(REFUND)).toBe('noodle')
     expect(offsetLinkOf({ ...REFUND, is_offset: null })).toBeNull()
     expect(offsetLinkOf(tx('rp', '2026-12-01', 'transfer', 100, { settles: ['x'] }))).toBeNull()
+  })
+})
+
+describe('审出来的几处（2026-12-01 第二轮）', () => {
+  it('「不看大额单笔」：800 的那笔拿掉了，抵它的 200 退款一起拿掉，那一类不被扣成负数', () => {
+    // 变异：dropBig 不看抵的是哪一笔 → 剩下 -200，红
+    const COAT = tx('coat', '2026-11-20', 'expense', 80000, { category_id: 'coat' })
+    const BACK = tx('back', '2026-12-01', 'income', 20000, { is_offset: true, settles: ['coat'], category_id: 'coat' })
+    const out = dropBig(netBook([COAT, BACK, NOODLE]), 'expense', 50000)
+    expect(out.txs.map((t) => t.id)).toEqual(['noodle'])
+    expect(out).toMatchObject({ count: 2, sum: 60000 })
+  })
+  it('连续记账、平均每天几笔看真正记的那天：12/1 记了一笔抵 11/20 的退款，今天也算记过', () => {
+    // 变异：streakDays 用挪过的 date → 1，红
+    const book = netBook([tx('a', '2026-11-30', 'expense', 100), NOODLE, REFUND])
+    expect(streakDays(book, '2026-12-01')).toBe(2)
+    expect(perDay(book, '2026-12-01', '2026-12-01', '2026-12-01')).toBe(1)
+  })
+  it('编辑页：再记一笔不带抵哪一笔；外页面下存不出藏起来的', () => {
+    const src = readFileSync(new URL('../pages/Entry.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('setLinkId(!copying && source.is_offset === true ? offsetLinkOf(source) : null)')
+    expect(src).toContain('hidden: hidden && canHide ? true : null')
   })
 })

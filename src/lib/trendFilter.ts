@@ -5,7 +5,7 @@
 //   两个开关合计 / 分类 / 堆叠三档都管（封顶 2026-10-26 前只管合计，用户：「封顶，在分类中，没有用」）。
 // 纯函数，不碰 store；页面只管把状态存在 jz_stats_trendFilter。
 import type { Transaction } from '../types'
-import { inMonth } from './compute'
+import { inMonth, offsetLinkOf } from './compute'
 
 export interface TrendFilter {
   big: boolean
@@ -30,14 +30,19 @@ export function normalizeTrendFilter(v: unknown): TrendFilter {
  * - **只管支出**，kind 是收入时原样返回：门槛按支出填（比如 500），生活费、工资每一笔都超过它，拿掉就没意义了；
  * - **按绝对值比**：「抵消」换过来的大额退款（负数）也一起拿掉。不拿的话买的那笔拿掉了、退的那笔还在，
  *   那一类被扣成负数，饼图上整块消失（positiveAgg），趋势那一点也凭空少一截。
+ * - 指定了抵哪一笔的抵消（netBook 已经把它挪到那一笔的日子上），那一笔被拿掉它就一起拿掉。
  * cents ≤ 0 = 不开，原样返回同一个数组。sum = 拿掉的那几笔加起来（退款是负的）。
  */
 export function dropBig(txs: Transaction[], kind: 'expense' | 'income', cents: number): { txs: Transaction[]; count: number; sum: number } {
   if (cents <= 0 || kind !== 'expense') return { txs, count: 0, sum: 0 }
   let count = 0
   let sum = 0
+  const big = (t: Transaction) => t.type === kind && Math.abs(t.amount) >= cents
+  // 指定了抵哪一笔的抵消，那一笔拿掉了它也跟着拿掉：退了 200 的那笔 800 拿掉了，-200 还留着的话那一类被扣成负数（2026-12-01 审出来的）
+  const bigIds = new Set(txs.filter(big).map((t) => t.id))
   const kept = txs.filter((t) => {
-    if (t.type !== kind || Math.abs(t.amount) < cents) return true
+    const link = offsetLinkOf(t)
+    if (!big(t) && !(link !== null && bigIds.has(link))) return true
     count++
     sum += t.amount
     return false
