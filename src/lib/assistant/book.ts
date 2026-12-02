@@ -75,6 +75,7 @@ export const ACCOUNT_ALIASES: Readonly<Record<string, readonly string[]>> = {
   v: ['微信'],
   zfb: ['支付宝'],
   zh: ['中国银行', '中行'],
+  gh: ['工商银行', '工行'],
   pdd: ['拼多多'],
   jd: ['京东'],
   tb: ['淘宝'],

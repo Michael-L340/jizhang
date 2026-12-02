@@ -88,6 +88,10 @@ describe('分类、账户按名字找回来', () => {
     expect(findAccount(accs, 'tb')?.id).toBe('hb')
     // 中国银行的账户名叫「中行」也认
     expect(findAccount([acc('boc', '中行', 'bank')], 'zh')?.id).toBe('boc')
+    // gh = 工商银行（用户 2026-12-02 加的账户，同意用 gh）
+    expect(findAccount([...accs, acc('icbc', '工商银行', 'bank')], 'GH')?.id).toBe('icbc')
+    expect(findAccount([acc('icbc', '工行', 'bank')], 'gh')?.id).toBe('icbc')
+    expect(findAccount(accs, 'gh')).toBeNull()
     // 招商银行不要缩写；这本账里没有拼多多就是没有，不乱指
     expect(findAccount(accs, 'zs')).toBeNull()
     expect(findAccount(ACCS, 'pdd')).toBeNull()

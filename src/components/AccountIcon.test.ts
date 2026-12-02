@@ -37,8 +37,10 @@ describe('账户图标', () => {
 
   it('四个账户的配色方向统一——并排时不能一深一浅', () => {
     // 2026-09-04 用户拍板：宁可银行标志是负片，也要四个并排看起来是一套
-    const plates = new Set(['WECHAT', 'ALIPAY', 'BOC', 'CMB', 'ICBC'].map((k) => BRANDS[k].plate))
+    const plates = new Set(['WECHAT', 'ALIPAY', 'BOC', 'CMB'].map((k) => BRANDS[k].plate))
     expect(plates.size).toBe(1)
+    // 工行例外：用户 2026-12-02 指定官方的白底红标（拿工行 App 图标说「这个才是」）
+    expect(BRANDS.ICBC.plate).toBe('light')
   })
 
   it('招行图标右侧那六条横线必须保留——它们是标志的一部分', () => {
