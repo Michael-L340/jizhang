@@ -37,7 +37,7 @@ describe('账户图标', () => {
 
   it('四个账户的配色方向统一——并排时不能一深一浅', () => {
     // 2026-09-04 用户拍板：宁可银行标志是负片，也要四个并排看起来是一套
-    const plates = new Set(['WECHAT', 'ALIPAY', 'BOC', 'CMB'].map((k) => BRANDS[k].plate))
+    const plates = new Set(['WECHAT', 'ALIPAY', 'BOC', 'CMB', 'ICBC'].map((k) => BRANDS[k].plate))
     expect(plates.size).toBe(1)
   })
 
@@ -51,19 +51,22 @@ describe('账户图标', () => {
     expect(BRANDS.CMB.path.match(/ m[\d.-]+ ?[\d.-]+l2[\d.]* 5\.1/g)?.length ?? 0).toBeGreaterThanOrEqual(5)
   })
 
-  it('认得出四个账户，且颜色各不相同', () => {
-    const names = ['中国银行', '招商银行', '支付宝', '微信']
+  it('认得出五个资产账户，且颜色各不相同', () => {
+    const names = ['中国银行', '招商银行', '工商银行', '支付宝', '微信']
     const colors = names.map(accountColor)
-    expect(new Set(colors).size).toBe(4)
+    expect(new Set(colors).size).toBe(5)
     expect(brandOf('中行')).toBe(brandOf('中国银行'))
     expect(brandOf('招行')).toBe(brandOf('招商银行'))
+    // 工行用自己的标（2026-12-02），不再是通用银行图标换个颜色
+    expect(brandOf('工行')).toBe(BRANDS.ICBC)
+    expect(brandOf('工商银行')).toBe(BRANDS.ICBC)
   })
 
   it('格子底色看得见，又不至于压过卡片', () => {
     // 首页四个账户格子的底 = 品牌色兑白。两头都得守住：
     // 兑得太淡（比如退回 bg-bg 那种）在白卡片上就分不开；兑得太浓会盖过上面的总资产数字。
     const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-    for (const name of ['中国银行', '招商银行', '支付宝', '微信']) {
+    for (const name of ['中国银行', '招商银行', '工商银行', '支付宝', '微信']) {
       const t = accountTint(name)
       expect(t, name).toMatch(/^#[0-9a-f]{6}$/)
       const c = rgb(t)
