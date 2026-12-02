@@ -789,6 +789,11 @@ export interface BillRow {
   settledBy: string | null
   /** 打在这一期上的「已经付过了」那几条记录的 id（撤销 = 全删掉）。没有就是空数组 */
   marks: string[]
+  /**
+   * 旧版本（v1.5.9）在这一期上重复记的那几条：备注也写的是这一期，但这一期已经被前一条占了，
+   * 它们的钱只在这一单里补别的期的缺口。撤销这一期时一起删掉（不然删了前一条，后一条又顶上来）
+   */
+  dupes: string[]
 }
 
 export interface CreditBill {
@@ -907,6 +912,8 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   const markOn = new Map<string, { cents: number; ids: string[] }>()
   /** 标的钱给满那一期还多出来的（旧版本重复点出来的）：只留在它自己那一单里，补这一单还没付满的期 */
   const spare = new Map<string, { cents: number; ids: string[] }>()
+  /** 旧记录在某一期上重复记的那几条（按它们备注里写的那一期） */
+  const dupesOf = new Map<string, string[]>()
   const addSpare = (orderId: string, cents: number, ids: string[]) => {
     const o = spare.get(orderId) ?? { cents: 0, ids: [] }
     o.cents += cents
@@ -919,6 +926,7 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     const wanted = m.seq === null ? null : keyOf(m.order.id, m.seq)
     // 旧记录：备注里那一期没被占才算它的标；占了（重复点的）或认不出来，key 为空 → 下面进 spare
     const key = m.exact || (wanted && !markOn.has(wanted)) ? wanted : null
+    if (!m.exact && wanted && key === null) dupesOf.set(wanted, [...(dupesOf.get(wanted) ?? []), m.t.id])
     // 被还款勾选整单结清了的单：标的钱当普通校准往前顶（那一单已经算还清，账照样对得上）
     if (settled.has(m.order.id) || !ofOrder.length) {
       pool += Math.max(0, m.t.amount)
@@ -947,7 +955,10 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   // 补缺口不会把原来分到这一期的还款挤出去）
   const paidOf: number[] = []
   const marksOf: string[][] = []
-  /** 这一期显示「已经付过了 · 哪天」用哪一条：打在它身上的最近那条，没有就是补缺口的旧记录里最近那条 */
+  /**
+   * 这一期显示「已经付过了 · 哪天」、能撤销的，只看打在它身上的标（最近那条）。被重复的旧记录补满的期不算：
+   * 那几条的钱可能同时补着好几期，挂上来的话撤销一期会连带别的期一起变回没还（2026-12-01 第二轮审查抓到的）
+   */
   const byOf: (string | null)[] = []
   for (const [i, f] of flat.entries()) {
     const mk = markOn.get(keyOf(f.tx.id, f.due.seq))
@@ -967,8 +978,6 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     if (sp && fill > 0) {
       sp.cents -= fill
       paid += fill
-      marksOf[i] = [...marksOf[i], ...sp.ids.filter((id) => !marksOf[i].includes(id))]
-      byOf[i] = byOf[i] ?? sp.ids.at(-1) ?? null
     }
     paidOf[i] = paid
   }
@@ -986,7 +995,7 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     const paid = paidOf[i]
     const mk = marksOf[i]
     // 这一期被「已经付过了」的标补满了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
-    const f = { ...f0, settledBy: f0.settledBy ?? (byOf[i] && paid >= f0.due.amount ? byOf[i] : null), marks: mk }
+    const f = { ...f0, settledBy: f0.settledBy ?? (byOf[i] && paid >= f0.due.amount ? byOf[i] : null), marks: mk, dupes: dupesOf.get(keyOf(f0.tx.id, f0.due.seq)) ?? [] }
     const state: DueState =
       dueDate === null
         ? f.due.date <= todayStr

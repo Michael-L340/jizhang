@@ -139,7 +139,12 @@ describe('「已经付过了」：点哪一行只动那一行（随机乱账 400
         if (xr && (xr.paid !== xr.due.amount || xr.settledBy !== m.id)) expect.fail(`${where}：点的那一行已还 ${xr.paid}/${xr.due.amount}，settledBy=${xr.settledBy}`)
         // 点之前「没还的合计 ≡ 欠款」成立的话，点完也必须成立（标的钱一分不多一分不少地落进了账单）
         if (consistent(txs) && unpaidOf(after) !== owedOf(next, acc)) expect.fail(`${where}：未还合计 ${unpaidOf(after)} ≠ 欠款 ${owedOf(next, acc)}`)
-        // 撤销 = 删掉这条记录，账单就是点之前那份（同一份流水算出来的），所以「别的行不变」也就保证了撤销回得去
+        // 撤销 = 长按这一期 → 删掉它身上的标（和旧版本在这一期上重复记的）：整份账单回到点之前
+        if (xr) {
+          const gone = new Set([...xr.marks, ...xr.dupes])
+          const undone = paidMap(creditBill(next.filter((t) => !gone.has(t.id)), acc, today))
+          for (const [key, p] of before) if (undone.get(key) !== p) expect.fail(`${where}：撤销后 ${key} 已还 ${undone.get(key)}，点之前是 ${p}`)
+        }
         txs = next
         checked++
       }

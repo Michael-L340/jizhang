@@ -343,17 +343,30 @@ export function Accounts() {
     const ok = await editTx({ ...raw, due_shift: v })
     setBusy(false)
     if (!ok) return
-    // 挪去下期的，这一单的几行都不勾了；改回本期的勾上第一期
-    const next = new Set([...picked].filter((k) => !k.startsWith(`${raw.id}#`)))
-    if (v !== 1) next.add(`${raw.id}#1`)
-    setPicked(next)
-    setRepayInput(null)
+    // 挪去下期的，这一单的几行都不勾了；改回本期的勾上第一期（只在弹层还停在这个白条的正常记账状态时）
+    if (creditTarget2 && samePanel(creditTarget2.id)) {
+      setPicked((prev) => {
+        const next = new Set([...prev].filter((k) => !k.startsWith(`${raw.id}#`)))
+        if (v !== 1) next.add(`${raw.id}#1`)
+        return next
+      })
+      setRepayInput(null)
+    }
     setMenuRow(null)
     showToast(v === 1 ? `这单算下一期了${raw.installments && raw.installments > 1 ? '，每一期都往后挪一个月' : ''}，在「往后」里` : v === 0 ? '这单算本期' : '改回没定', async () => {
       const cur = useStore.getState().transactions.find((t) => t.id === raw.id)
       if (cur) await editTx({ ...cur, due_shift: before })
     })
   }
+
+  /**
+   * 弹层此刻停在哪：存完一条记录（网慢最多等 4 秒）或点提示条上的撤销时，用户可能已经点进去改一笔还款、换了白条、关了弹层。
+   * 那时候再按点击时闭包里的旧勾选去改 picked / 金额框，会把正在改的那笔还款的勾选和金额冲掉，保存后记错（2026-12-01 第二轮审查抓到的）
+   */
+  const panelNow = useRef<{ creditId: string | null; editing: boolean }>({ creditId: null, editing: false })
+  panelNow.current = { creditId: creditTarget2?.id ?? null, editing: Boolean(editingRepay) }
+  /** 弹层还停在这个白条的正常记账状态，才动勾选和金额框 */
+  const samePanel = (creditId: string) => panelNow.current.creditId === creditId && !panelNow.current.editing
 
   // ---- 长按任意一笔：「已经付过了 / 算下一期」（用户 2026-12-01 看可点原型选的「甲 · 长按」）----
   const press = useRef<{ timer: number | null; x: number; y: number; fired: boolean }>({ timer: null, x: 0, y: 0, fired: false })
@@ -415,18 +428,22 @@ export function Accounts() {
       hidden: null, is_offset: null,
       created_at: nowIso(),
     }
+    const wasPicked = picked.has(keyOf(r))
     setBusy(true)
     const ok = await addTx(t)
     setBusy(false)
     if (!ok) return
-    setPicked(new Set([...picked].filter((k) => k !== keyOf(r))))
-    setRepayInput(null)
-    const wasPicked = picked.has(keyOf(r))
+    if (samePanel(credit.id)) {
+      setPicked((prev) => new Set([...prev].filter((k) => k !== keyOf(r))))
+      setRepayInput(null)
+    }
     showToast(`划到「已经付过了」，欠款少了 ¥${fmtYuan(owe)}`, async () => {
       if (await removeTx(t.id)) {
-        // 撤销 = 回到点之前：原来勾着的照样勾上
-        if (wasPicked) setPicked((prev) => new Set(prev).add(keyOf(r)))
-        setRepayInput(null)
+        // 撤销 = 回到点之前：原来勾着的照样勾上（弹层已经去改还款、换了白条、关了的话不动勾选和金额框）
+        if (samePanel(credit.id)) {
+          if (wasPicked) setPicked((prev) => new Set(prev).add(keyOf(r)))
+          setRepayInput(null)
+        }
         showToast('撤销了')
       }
     })
@@ -436,14 +453,16 @@ export function Accounts() {
     const credit = creditTarget2
     setMenuRow(null)
     if (!credit) return
-    // 「已经付过了」的标：这一期上的全删掉（旧版本可能点过不止一次），这一期回到点之前
-    const marks = r.marks.map((id) => txs.find((x) => x.id === id)).filter((x): x is Transaction => Boolean(x))
+    // 「已经付过了」的标：打在这一期上的全删掉；旧版本（v1.5.9）在这一期上重复记的几条也一起删，
+    // 不然删了这一条，下一条重复的又顶上这一期，撤了等于没撤
+    const marks = [...r.marks, ...r.dupes].map((id) => txs.find((x) => x.id === id)).filter((x): x is Transaction => Boolean(x))
     if (marks.length) {
       setBusy(true)
       let ok = true
       for (const m of marks) ok = (await removeTx(m.id)) && ok
       setBusy(false)
-      if (ok) showToast('撤销了「已经付过了」，这一期回到没还', async () => {
+      const extra = r.dupes.length
+      if (ok) showToast(extra ? `撤销了「已经付过了」，以前的版本在这一期上多记的 ${extra} 条也一起删了` : '撤销了「已经付过了」，这一期回到没还', async () => {
         for (const m of marks) await addTx(m)
       })
       return

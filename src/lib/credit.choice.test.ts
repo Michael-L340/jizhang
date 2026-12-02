@@ -175,8 +175,9 @@ describe('长按「已经付过了」：补记一笔只还这一单的还款', (
 
 describe('长按「已经付过了」：直接抹掉，不扣任何账户（用户 2026-12-01 改选的）', () => {
   // 白条上的一条校准，指名结清这一单
-  const paidOff = (orderId: string | null, cents: number) =>
-    tx({ date: TODAY, type: 'adjust', amount: cents, account_id: hb.id, category_id: null, note: '已经付过了', settles: orderId ? [orderId] : null })
+  // 现在的记法：指名哪一单（settles）、第几期（installments）；一次还清的单不写第几期也认第 1 期
+  const paidOff = (orderId: string | null, cents: number, seq: number | null = null) =>
+    tx({ date: TODAY, type: 'adjust', amount: cents, account_id: hb.id, category_id: null, note: '已经付过了', settles: orderId ? [orderId] : null, installments: seq })
   it('12/1 那单点了「已经付过了」：本期照样列着、算已还清，标是这条记录；别的单一分没动；银行没扣', () => {
     // 变异：校准不认 settles → 钱按往前顶给了最早的洗衣粉那期，12/1 那单照样欠着，红
     const a = paidOff(DEC1.id, 2240)
@@ -191,7 +192,7 @@ describe('长按「已经付过了」：直接抹掉，不扣任何账户（用�
   })
   it('分期的沙发第 1/3 期点了：就是这一期付了（划走、标是这条记录），别的单一分没动，不能再点第二次', () => {
     // 变异：分期订单的钱照老规矩往前顶 → 给了最早的洗衣粉那期，沙发那期照样欠着（可以一直点），红
-    const a = paidOff(SOFA.id, 2112)
+    const a = paidOff(SOFA.id, 2112, 1)
     const txs = [...BASE, a]
     const b = creditBill(txs, hb, TODAY)
     const sofa1 = b.rows.find((x) => x.tx.id === SOFA.id && x.due.seq === 1)!
@@ -201,8 +202,8 @@ describe('长按「已经付过了」：直接抹掉，不扣任何账户（用�
     expect(b.upcoming.filter((x) => x.tx.id === SOFA.id).every((x) => x.paid === 0 && x.settledBy === null)).toBe(true)
     owedOk(txs)
   })
-  it('分期的往后那期也点了：同一单从最早没还的那期抵起，两期都算付过', () => {
-    const txs = [...BASE, paidOff(SOFA.id, 2112), paidOff(SOFA.id, 2112)]
+  it('分期的第 1、2 期都点了：两期都算付过，各是各的', () => {
+    const txs = [...BASE, paidOff(SOFA.id, 2112, 1), paidOff(SOFA.id, 2112, 2)]
     const b = creditBill(txs, hb, TODAY)
     const paidSeqs = [...b.rows, ...b.upcoming].filter((x) => x.tx.id === SOFA.id && x.settledBy).map((x) => x.due.seq)
     expect(paidSeqs.sort()).toEqual([1, 2])
@@ -299,13 +300,12 @@ describe('v1.5.9 同一期点了好几次留下的记录（2026-12-01 发布前�
     expect([...b.rows, ...b.upcoming].filter((x) => x.tx.id === SOAP.id).every((x) => x.paid === x.due.amount)).toBe(true)
     owedOk(txs)
   })
-  it('长按撤销其中一期：这一期上挂着的旧记录一起列出来（撤销删的就是它们）', () => {
+  it('重复的那条挂在它备注写的那一期（第 3 期）的 dupes 上，撤销第 3 期时一起删', () => {
     const a = legacy(639, 3)
     const c = legacy(639, 3)
     const b = creditBill([...BASE, a, c], hb, TODAY)
-    const first = [...b.rows, ...b.upcoming].find((x) => x.tx.id === SOAP.id && x.due.seq === 1)!
-    expect(first.settledBy).toBe(c.id)
-    expect(first.marks).toContain(c.id)
+    const third = [...b.rows, ...b.upcoming].find((x) => x.tx.id === SOAP.id && x.due.seq === 3)!
+    expect(third).toMatchObject({ settledBy: a.id, marks: [a.id], dupes: [c.id] })
   })
 })
 
@@ -337,5 +337,53 @@ describe('旧记录重复点的那几条：只补这一单的缺口，排在往�
     // 洗衣粉：第 1 期照旧被那笔还款顶满，第 2 期是点的那期，多出来那条补第 3 期的缺口
     expect([b.get('SOAP#1'), b.get('SOAP#2'), b.get('SOAP#3')]).toEqual([638, 638, 638])
     owedOk(twice)
+  })
+})
+
+describe('撤销（2026-12-01 第二轮审查抓到的）', () => {
+  const legacy = (amount: number, k: number) =>
+    tx({ date: TODAY, type: 'adjust', amount, account_id: hb.id, category_id: null, note: `已经付过了 · 11/8 经常生活开支 · 日用百货 · 洗衣粉 第 ${k}/3 期`, settles: [SOAP.id] })
+  const rowsOf = (txs: Transaction[]) => {
+    const b = creditBill(txs, hb, TODAY)
+    return [...b.rows, ...b.upcoming]
+  }
+  const paidMap = (txs: Transaction[]) => new Map(rowsOf(txs).map((x) => [`${x.tx.id}#${x.due.seq}`, x.paid]))
+  it('有重复的旧记录时点第 2 期再撤销：回到点之前（第 1 期照旧 6.38、第 2 期照旧 0.01），不连带别的期', () => {
+    // 变异：补缺口的旧记录也挂到被补的期上 → 撤销把它整条删了，第 1 期跟着变回没还，红
+    const base = [...BASE, legacy(639, 3), legacy(639, 3)]
+    const second = rowsOf(base).find((x) => x.tx.id === SOAP.id && x.due.seq === 2)!
+    const m = tx({ date: TODAY, type: 'adjust', amount: second.due.amount - second.paid, account_id: hb.id, category_id: null, note: '已经付过了', settles: [SOAP.id], installments: 2 })
+    const after = rowsOf([...base, m]).find((x) => x.tx.id === SOAP.id && x.due.seq === 2)!
+    expect(after.paid).toBe(after.due.amount)
+    const gone = new Set([...after.marks, ...after.dupes])
+    expect(paidMap([...base, m].filter((t) => !gone.has(t.id)))).toEqual(paidMap(base))
+  })
+  it('被重复的旧记录补满的期：算已还清，但不挂那几条（不能从这一期撤销）', () => {
+    const base = [...BASE, legacy(639, 3), legacy(639, 3)]
+    const first = rowsOf(base).find((x) => x.tx.id === SOAP.id && x.due.seq === 1)!
+    expect(first).toMatchObject({ paid: 638, settledBy: null, marks: [] })
+  })
+  it('v1.5.9 同一期点了三次：撤销那一期，三条一起删，三期都回到没还；别的单一分不动，也不会又被顶上来', () => {
+    // 变异：只删打在这一期上的那一条 → 下一条重复的顶上来，第 3 期还是已付，红
+    const ls = [legacy(638, 3), legacy(638, 3), legacy(639, 3)]
+    const base = [...BASE, ...ls]
+    const third = rowsOf(base).find((x) => x.tx.id === SOAP.id && x.due.seq === 3)!
+    expect(third.marks).toEqual([ls[0].id])
+    expect(third.dupes).toEqual([ls[1].id, ls[2].id])
+    const gone = new Set([...third.marks, ...third.dupes])
+    expect(paidMap(base.filter((t) => !gone.has(t.id)))).toEqual(paidMap(BASE))
+  })
+})
+
+describe('存完记录、按撤销时不冲掉正在改的还款（2026-12-01 第二轮审查抓到的）', () => {
+  it('markPaid / setDueShift 存完、提示条上的撤销：先看弹层是不是还停在这个白条的正常记账状态，勾选用函数式更新', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../pages/Accounts.tsx', import.meta.url), 'utf8')
+    expect(src).toContain("const samePanel = (creditId: string) => panelNow.current.creditId === creditId && !panelNow.current.editing")
+    // 存完以后：不再拿点的时候的旧 picked 覆盖
+    expect(src).not.toContain('setPicked(new Set([...picked].filter((k) => k !== keyOf(r))))')
+    expect(src).not.toContain("const next = new Set([...picked].filter((k) => !k.startsWith(`${raw.id}#`)))")
+    expect(src.match(/if \(samePanel\(/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(src).toContain('if (creditTarget2 && samePanel(creditTarget2.id))')
   })
 })
