@@ -85,29 +85,29 @@ export function CalendarCard({ txs, todayYmd }: { txs: readonly Transaction[]; t
               <span key={w}>{w}</span>
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-x-1 gap-y-0.5">
             {Array.from({ length: weekLead(ym) }, (_, i) => (
               <span key={`lead${i}`} />
             ))}
             {Array.from({ length: daysInMonth(ym) }, (_, i) => {
               const key = `${ym}-${String(i + 1).padStart(2, '0')}`
               return (
-                <Cell key={key} label={String(i + 1)} cell={cells.get(key)} now={key === todayYmd} future={key > todayYmd} on={sel === key} className="aspect-[1/1.3] rounded-xl" onTap={() => tap(key)} />
+                <Cell key={key} label={String(i + 1)} cell={cells.get(key)} now={key === todayYmd} future={key > todayYmd} on={sel === key} box="aspect-square rounded-xl" onTap={() => tap(key)} />
               )
             })}
           </div>
         </>
       ) : level === 'month' ? (
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-4 gap-x-1.5 gap-y-1">
           {Array.from({ length: 12 }, (_, i) => {
             const key = `${year}-${String(i + 1).padStart(2, '0')}`
-            return <Cell key={key} label={`${i + 1}月`} cell={cells.get(key)} now={key === nowYm} future={key > nowYm} on={sel === key} className="h-[66px] rounded-2xl" onTap={() => tap(key)} />
+            return <Cell key={key} label={`${i + 1}月`} cell={cells.get(key)} now={key === nowYm} future={key > nowYm} on={sel === key} box="h-[40px] rounded-2xl" onTap={() => tap(key)} />
           })}
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-x-1.5 gap-y-1">
           {years.map((y) => (
-            <Cell key={y} label={y} cell={cells.get(y)} now={y === nowYear} future={false} on={sel === y} className="h-[70px] rounded-2xl" onTap={() => tap(y)} />
+            <Cell key={y} label={y} cell={cells.get(y)} now={y === nowYear} future={false} on={sel === y} box="h-[44px] rounded-2xl" onTap={() => tap(y)} />
           ))}
         </div>
       )}
@@ -117,26 +117,33 @@ export function CalendarCard({ txs, todayYmd }: { txs: readonly Transaction[]; t
   )
 }
 
-function Cell(props: { label: string; cell: CalCell | undefined; now: boolean; future: boolean; on: boolean; className: string; onTap: () => void }) {
-  const { label, cell, now, future, on, className, onTap } = props
-  // 日期的高度在每个格子里都一样（有没有收支都不动，用户 2026-12-02：「日期高度无论怎么样都不变」）：
-  // 日期固定在上面那一截，金额放在日期下面剩下的地方里上下居中（只有一行也居中）。
-  // 以前是日期和金额当一组整体居中，有收支的格子日期被顶上去，和空格子对不齐
-  const base = `bg-bg flex flex-col items-center pt-[7px] ${className}`
+function Cell(props: { label: string; cell: CalCell | undefined; now: boolean; future: boolean; on: boolean; box: string; onTap: () => void }) {
+  const { label, cell, now, future, on, box, onTap } = props
+  // 日期框在一个方块里，每个格子的方块一样大；金额不进方块，放在方块下面、两行日期之间的空隙里
+  // （用户 2026-12-02 拿参考图说「日期框起来，在日期行间隙，放金额」）。没收支的格子也留出这块空隙，整张日历排得齐。
+  // 收入（+、绿）在上、支出（-、红）在下，两行一起在那块空隙里上下居中，只有一行也居中
+  const amounts = (
+    <span className="h-[26px] w-full flex flex-col items-center justify-center overflow-hidden">
+      {cell && cell.income > 0 ? <span className="num text-[10px] leading-tight text-income whitespace-nowrap">+{fmtShortYuan(cell.income)}</span> : null}
+      {cell && cell.expense > 0 ? <span className="num text-[10px] leading-tight text-expense whitespace-nowrap">-{fmtShortYuan(cell.expense)}</span> : null}
+    </span>
+  )
   if (future) {
     return (
-      <span className={base}>
-        <span className="num text-[14px] leading-tight text-muted">{label}</span>
+      <span className="flex flex-col items-center">
+        <span className={`w-full bg-bg flex items-center justify-center ${box}`}>
+          <span className="num text-[14px] leading-tight text-muted">{label}</span>
+        </span>
+        <span className="h-[26px]" />
       </span>
     )
   }
   return (
-    <button type="button" className={`${base} ${on ? 'ring-2 ring-brand' : ''}`} onClick={onTap}>
-      <span className={`num text-[14px] leading-tight ${now ? 'font-bold text-brand-ink' : 'font-semibold'}`}>{label}</span>
-      <span className="flex-1 flex flex-col items-center justify-center pb-[3px]">
-        {cell && cell.income > 0 ? <span className="num text-[10px] leading-tight text-income">+{fmtShortYuan(cell.income)}</span> : null}
-        {cell && cell.expense > 0 ? <span className="num text-[10px] leading-tight text-expense">-{fmtShortYuan(cell.expense)}</span> : null}
+    <button type="button" className="flex flex-col items-center" onClick={onTap}>
+      <span className={`w-full bg-bg flex items-center justify-center ${box} ${on ? 'ring-2 ring-brand' : ''}`}>
+        <span className={`num text-[14px] leading-tight ${now ? 'font-bold text-brand-ink' : 'font-semibold'}`}>{label}</span>
       </span>
+      {amounts}
     </button>
   )
 }
