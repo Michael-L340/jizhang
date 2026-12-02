@@ -119,19 +119,24 @@ export function CalendarCard({ txs, todayYmd }: { txs: readonly Transaction[]; t
 
 function Cell(props: { label: string; cell: CalCell | undefined; now: boolean; future: boolean; on: boolean; className: string; onTap: () => void }) {
   const { label, cell, now, future, on, className, onTap } = props
-  const base = `bg-bg flex flex-col items-center justify-center ${className}`
+  // 日期的高度在每个格子里都一样（有没有收支都不动，用户 2026-12-02：「日期高度无论怎么样都不变」）：
+  // 日期固定在上面那一截，金额放在日期下面剩下的地方里上下居中（只有一行也居中）。
+  // 以前是日期和金额当一组整体居中，有收支的格子日期被顶上去，和空格子对不齐
+  const base = `bg-bg flex flex-col items-center pt-[7px] ${className}`
   if (future) {
     return (
       <span className={base}>
-        <span className="num text-[14px] text-muted">{label}</span>
+        <span className="num text-[14px] leading-tight text-muted">{label}</span>
       </span>
     )
   }
   return (
     <button type="button" className={`${base} ${on ? 'ring-2 ring-brand' : ''}`} onClick={onTap}>
       <span className={`num text-[14px] leading-tight ${now ? 'font-bold text-brand-ink' : 'font-semibold'}`}>{label}</span>
-      {cell && cell.income > 0 ? <span className="num text-[10px] leading-tight text-income">+{fmtShortYuan(cell.income)}</span> : null}
-      {cell && cell.expense > 0 ? <span className="num text-[10px] leading-tight text-expense">-{fmtShortYuan(cell.expense)}</span> : null}
+      <span className="flex-1 flex flex-col items-center justify-center pb-[3px]">
+        {cell && cell.income > 0 ? <span className="num text-[10px] leading-tight text-income">+{fmtShortYuan(cell.income)}</span> : null}
+        {cell && cell.expense > 0 ? <span className="num text-[10px] leading-tight text-expense">-{fmtShortYuan(cell.expense)}</span> : null}
+      </span>
     </button>
   )
 }
