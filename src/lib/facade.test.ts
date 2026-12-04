@@ -169,6 +169,18 @@ describe('「外面隐藏」：外页面当这一笔不存在', () => {
   })
 })
 
+describe('分类管理的笔数跟着当前模式重算', () => {
+  it('countById 的 useMemo 依赖带 mode 和 accounts：里页面打开、自动退回外页面后不能还数着藏起来的', () => {
+    // 2026-12-04 审出来的：依赖只有 [transactions]，页面一直挂着，退回外页面后「更多」和移动确认框里的笔数还是里页面的。
+    // 变异：依赖改回 [transactions] → 红
+    const src = readFileSync(new URL('../pages/Categories.tsx', import.meta.url), 'utf8')
+    const m = src.match(/const countById = useMemo\(\(\) => \{[\s\S]*?\}, \[([^\]]*)\]\)/)
+    expect(m).not.toBeNull()
+    const deps = m![1].split(',').map((x) => x.trim())
+    expect(deps).toEqual(expect.arrayContaining(['transactions', 'accounts', 'mode']))
+  })
+})
+
 describe('里页面校准弹层那行「隐藏金额汇总 · n 笔 −¥X」', () => {
   // 纯展示：把这个账户藏掉的记录加起来告诉用户，不进任何计算（用户 2026-09-18）
   const h1 = { ...tx('h1', '2026-09-10', 'income', 300000, 'boc'), hidden: true }

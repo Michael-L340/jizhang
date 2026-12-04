@@ -75,7 +75,7 @@ export function Categories() {
       m.set(t.category_id, (m.get(t.category_id) ?? 0) + 1)
     }
     return m
-  }, [transactions])
+  }, [transactions, accounts, mode])
 
   /** 这个分类自身及其二级下共有多少笔记录 */
   const countOf = (c: Category) => {
