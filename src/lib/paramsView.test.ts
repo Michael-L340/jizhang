@@ -1,6 +1,6 @@
 // 参数页、用电页上跟着参数变的字。问的是「页面上看到什么」。
 import { describe, expect, it } from 'vitest'
-import { numHint, numRowView, numToSave, PRICE_HINT, priceHint, priceText, priceToSave, usageWindowLabel, weeksWindowLabel } from './paramsView'
+import { numHint, numRowView, numToSave, priceHint, priceText, priceToSave, usageWindowLabel, weeksWindowLabel } from './paramsView'
 import { effectivePrice } from './powerPrice'
 import { numSpec, PRICE_PREF, prefRow } from './prefs'
 
@@ -36,11 +36,11 @@ describe('参数页一行：三个常用值 + 自定义', () => {
     expect(numRowView(AVG, 14, true)).toEqual({ lit: 'custom', customText: '自定义', showInput: true })
   })
   it('输入框旁的小字：填坏了变红、说清楚没改；空着不算坏', () => {
-    expect(numHint(AVG, '')).toEqual({ bad: false, text: '可以填 1–90' })
-    expect(numHint(AVG, '21')).toEqual({ bad: false, text: '可以填 1–90' })
-    expect(numHint(AVG, '0')).toEqual({ bad: true, text: '只能填 1–90 的整数，没改' })
+    expect(numHint(AVG, '')).toEqual({ bad: false, text: '1–90' })
+    expect(numHint(AVG, '21')).toEqual({ bad: false, text: '1–90' })
+    expect(numHint(AVG, '0')).toEqual({ bad: true, text: '要1–90的整数，没改' })
     expect(numHint(AVG, '1.5').bad).toBe(true)
-    expect(numHint(numSpec('power.usageDays'), '5')).toEqual({ bad: true, text: '只能填 7–90 的整数，没改' })
+    expect(numHint(numSpec('power.usageDays'), '5')).toEqual({ bad: true, text: '要7–90的整数，没改' })
   })
   it('失焦 / 回车才存：范围内、和现在不一样才存；坏的、一样的不存', () => {
     // 变异：去掉「和现在一样不存」→ 什么都没改点一下框再点走也发一次请求，红
@@ -63,7 +63,7 @@ describe('参数页的电价', () => {
     expect(priceToSave('-1', 0.56)).toBeNull()
   })
   it('小字和框里的初值', () => {
-    expect(priceHint('')).toEqual({ bad: false, text: PRICE_HINT })
+    expect(priceHint('')).toEqual({ bad: false, text: '' }) // 平时不写字，填错才出红字
     expect(priceHint('1.23456').bad).toBe(true)
     expect(priceText(null)).toBe('')
     expect(priceText(0.56)).toBe('0.56')

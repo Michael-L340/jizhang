@@ -99,7 +99,6 @@ export function OffsetPicker({
               全部{sideName}
             </button>
           </span>
-          <span className="text-xs text-muted shrink-0 ml-2">最近的在上面</span>
         </div>
       )}
       <div className="rounded-xl border border-line overflow-hidden">
@@ -137,7 +136,7 @@ export function OffsetPicker({
       </div>
       {rows.length > limit ? (
         <button type="button" className="w-full text-center text-xs text-brand-ink py-3" onClick={() => setLimit(limit + PAGE)}>
-          再多看一些（还有 {rows.length - limit} 笔）
+          还有{rows.length - limit}笔 ›
         </button>
       ) : null}
     </Sheet>

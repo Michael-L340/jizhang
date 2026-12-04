@@ -37,8 +37,8 @@ export function numRowView(spec: NumPrefSpec, value: number, customOpen: boolean
 /** 输入框旁边那行小字：填坏了变红、说清楚「没改」 */
 export function numHint(spec: NumPrefSpec, text: string): { bad: boolean; text: string } {
   const t = text.trim()
-  if (t !== '' && parseNum(t, spec) === undefined) return { bad: true, text: `只能填 ${spec.min}–${spec.max} 的整数，没改` }
-  return { bad: false, text: `可以填 ${spec.min}–${spec.max}` }
+  if (t !== '' && parseNum(t, spec) === undefined) return { bad: true, text: `要${spec.min}–${spec.max}的整数，没改` }
+  return { bad: false, text: `${spec.min}–${spec.max}` }
 }
 
 /** 失焦 / 回车时存不存：范围内的整数、而且和现在不一样才存（返回要存的数），否则 null */
@@ -47,7 +47,8 @@ export function numToSave(spec: NumPrefSpec, text: string, current: number): num
   return n === undefined || n === current ? null : n
 }
 
-export const PRICE_HINT = '问房东每度电多少钱'
+/** 电价框旁边平时不写字（用户嫌字多），只有填错时出红字 */
+export const PRICE_HINT = ''
 
 /** 电价输入框旁边那行小字 */
 export function priceHint(text: string): { bad: boolean; text: string } {

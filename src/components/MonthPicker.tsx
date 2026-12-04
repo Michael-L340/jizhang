@@ -132,7 +132,7 @@ export function MonthPicker({ value, onChange, totals, allowAll }: Props) {
             <Chevron dir="right" />
           </button>
         </div>
-        <div className="text-center text-xs text-muted mb-3 h-4">{inYear ? [yearTotal.income > 0 ? `全年收入 ${fmtYuan(yearTotal.income, { symbol: true })}` : '', yearTotal.expense > 0 ? `支出 ${fmtYuan(yearTotal.expense, { symbol: true })}` : ''].filter(Boolean).join(' · ') : '点某一年，回到那一年的月份'}</div>
+        <div className="text-center text-xs text-muted mb-3 h-4">{inYear ? [yearTotal.income > 0 ? `全年收入 ${fmtYuan(yearTotal.income, { symbol: true })}` : '', yearTotal.expense > 0 ? `支出 ${fmtYuan(yearTotal.expense, { symbol: true })}` : ''].filter(Boolean).join(' · ') : ''}</div>
 
         {!inYear ? (
           <div className="grid grid-cols-3 gap-2">

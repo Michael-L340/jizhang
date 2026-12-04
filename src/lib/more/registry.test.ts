@@ -12,7 +12,7 @@ import { textWidth } from '../chart'
 import { CHART } from '../palette'
 import { categoryAxisOf } from '../tap'
 import { DEFAULT_SHOWN, MORE_KEYS, type MoreKey } from './layout'
-import { buildSafely, MORE_CHARTS, noteWithTap, pointMode, rangeHint, TAP_HINT } from './registry'
+import { buildSafely, MORE_CHARTS, pointMode, rangeHint } from './registry'
 import { sampleInput, SAMPLE_ACCOUNTS, SAMPLE_TODAY } from './sample'
 import type { MoreChart, MoreInput } from './types'
 
@@ -169,18 +169,7 @@ describe('怎么点：一年的账、今天 9/28 打开', () => {
     expect(pointMode(odd)).toBeNull()
   })
 
-  it('能点的那几张，底下那行字补一句「点一下看明细，再点一下看流水。」，句号不重复；不能点的原样', () => {
-    // 变异：不管原文结尾一律补「。」→ 日历那句（以「。」结尾）成了「。。」，红
-    // 变异：原文没句号时不补 → 下面那张自造的卡成了「没句号点一下…」，红
-    const cal = build('calendar')
-    expect(noteWithTap(cal)).toBe(`${cal.note}${TAP_HINT}`)
-    const odd: MoreChart = { key: 'x', title: '', note: '没句号', option: { xAxis: {} }, onPoint: () => 'ym=2026-09&cat=all' }
-    expect(noteWithTap(odd)).toBe(`没句号。${TAP_HINT}`)
-    const sankey = build('sankey')
-    expect(noteWithTap(sankey)).toBe(sankey.note)
-  })
-
-  it('每张卡底下那行字都以「。」结尾——有数据、没数据（空状态不接点击，不会替它补句号）、翻回去年都一样', () => {
+  it('每张卡的口径（标题旁「?」里那段）都以「。」结尾——有数据、没数据（空状态不接点击，不会替它补句号）、翻回去年都一样', () => {
     // 变异：日历的 note 去掉句末的「。」→ 空状态那张就以「校准不算」结尾，红
     const inps = [sampleInput(), sampleInput({ txs: [] }), sampleInput({ ym: '2025-12', start: '2025-01-01', end: '2025-12-31' })]
     for (const inp of inps)

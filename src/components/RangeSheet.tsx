@@ -87,7 +87,7 @@ export function RangeSheet({ open, value, earliest, onChange, onClose }: Props) 
               onClose()
             }}
           >
-            使用这个区间
+            确定
           </button>
         </div>
       </Sheet>

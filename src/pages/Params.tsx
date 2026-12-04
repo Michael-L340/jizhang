@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { AssistantButton } from '../components/AssistantButton'
+import { HelpTip } from '../components/HelpTip'
 import { nowIso } from '../lib/date'
 import { numHint, numRowView, numToSave, PRICE_HINT, priceHint, priceText, priceToSave } from '../lib/paramsView'
 import { effectivePrice } from '../lib/powerPrice'
@@ -46,7 +47,12 @@ export function Params() {
       </div>
 
       <div className="mb-3">
-        <div className="text-[11px] text-muted px-1 mb-1.5 tracking-wide">用电</div>
+        <div className="flex items-center gap-1.5 text-[11px] text-muted px-1 mb-1.5 tracking-wide">
+          用电
+          <HelpTip title="用电">
+            <p>「日均看近几天」用在首页那一行、「今天」卡、日用量图的虚线和本月预计。</p>
+          </HelpTip>
+        </div>
         <div className="card px-4">
           {NUM_PREFS.map((s) => (
             <NumRow key={s.key} spec={s} value={numPref(prefs, s.key)} onSave={(n) => savePref(prefRow(s.id, s.key, String(n), nowIso()))} />
@@ -93,11 +99,11 @@ function NumRow({ spec, value, onSave }: { spec: NumPrefSpec; value: number; onS
   const cell = (on: boolean) => `py-1.5 rounded-full text-[13px] whitespace-nowrap ${on ? 'bg-ink text-white' : 'text-muted'}`
   return (
     <div className="py-3.5 border-b border-line last:border-0">
-      <div className="flex items-baseline justify-between gap-2">
+      {/* spec.sub 不再显示（用户嫌字多）：「日均看近几天」那条的说明收进「用电」标题旁的「?」 */}
+      <div className="flex items-baseline justify-between gap-2 mb-2.5">
         <span className="text-[15px]">{spec.name}</span>
         <span className="text-[11px] text-muted whitespace-nowrap">默认 {valueLabel(spec, spec.def)}</span>
       </div>
-      <div className="text-xs text-muted mt-0.5 mb-2.5">{spec.sub}</div>
       <div className="grid grid-flow-col auto-cols-fr bg-bg rounded-full p-0.5" role="group" aria-label={spec.name}>
         {spec.presets.map(([n, label]) => (
           <button
@@ -173,11 +179,10 @@ function PriceRow({ price, onSave }: { price: number | null; onSave: (v: string)
 
   return (
     <div className="py-3.5 border-b border-line last:border-0">
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex items-baseline justify-between gap-2 mb-2.5">
         <span className="text-[15px]">电价</span>
         <span className="text-[11px] text-muted whitespace-nowrap">可以不填</span>
       </div>
-      <div className="text-xs text-muted mt-0.5 mb-2.5">填了就按它估电费，清空就只显示度数</div>
       <div className="flex items-center gap-2.5">
         <label className="inline-flex items-center gap-1 bg-bg rounded-lg px-2.5 py-1.5 text-sm focus-within:ring-2 focus-within:ring-brand">
           <input

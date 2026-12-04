@@ -4,6 +4,7 @@ import { accountColor } from '../components/AccountIcon'
 import { CatIcon } from '../components/CatIcon'
 import { MonthPicker } from '../components/MonthPicker'
 import { AssistantRow } from '../components/AssistantButton'
+import { HelpTip } from '../components/HelpTip'
 import { RANGE_LABEL, RangeSheet, type RangeValue } from '../components/RangeSheet'
 import { Sheet } from '../components/Sheet'
 import { Switch } from '../components/Switch'
@@ -50,7 +51,7 @@ const axisMoney = (v: number) => (Math.abs(v) >= 10000 ? `${+(v / 10000).toFixed
 /** 量 10px 字的宽度（尖顶数字、纵轴刻度），和 ECharts 默认字体一样：Windows 上是微软雅黑，别处 sans-serif */
 let measureCtx: CanvasRenderingContext2D | null | undefined
 /** 「不看大额单笔」那一行的小字。两个面板里是同一个开关，都这么写（原来写「不算进当天」，按月看时其实是当月，不准） */
-const BIG_SUB = '超过这个数的单笔不算，饼图和趋势一起'
+const BIG_SUB = '饼图和趋势一起'
 
 function measure10(s: string): number {
   if (measureCtx === undefined) {
@@ -94,7 +95,6 @@ export function Stats() {
   const [tfOpen, setTfOpen] = useState(false)
   const [pieTfOpen, setPieTfOpen] = useState(false)
   const [balMode, setBalMode] = usePersistedState<'total' | 'account'>('jz_stats_balMode', 'total')
-  const [help, setHelp] = useState(false)
 
   // 折线图图例改成换行显示（原来是 type:'scroll'，五个分类会变成「1/2」要翻页）。
   // ECharts 会自己换行，但不会告诉你换了几行，grid.top 得自己算：留少了线盖住图例，
@@ -520,9 +520,23 @@ export function Stats() {
                 ‹ 返回
               </button>
             ) : (
-              <button type="button" className="text-xs text-muted border border-line rounded-full px-2.5 py-1" onClick={() => setHelp(true)}>
-                分类说明
-              </button>
+              <HelpTip title="五大类的含义">
+                <div className="flex flex-col gap-3">
+                  {roots.map((c, i) => (
+                    <div key={c.id} className="flex gap-3">
+                      <span className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0" style={{ background: categoryColor(c.name, i) }} />
+                      <div className="min-w-0">
+                        <div className="font-medium flex items-center gap-1.5">
+                          <CatIcon icon={c.icon} size={20} />
+                          {c.name}
+                        </div>
+                        {c.note ? <div className="text-sm text-muted">{c.note}</div> : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="text-xs text-muted">说明在「设置 → 分类管理」里改。</div>
+              </HelpTip>
             )}
           </div>
         </div>
@@ -574,13 +588,9 @@ export function Stats() {
                 className="w-full flex items-center gap-2 mt-1 pt-2.5 border-t border-line text-left text-[13px] text-muted"
                 onClick={() => gotoDetail(drillAgg.id)}
               >
-                <span className="flex-1 min-w-0 truncate">
-                  不分二级，查看「{drillAgg.name}」全部 {drillFullCount} 笔
-                </span>
-                <span className="shrink-0">›</span>
+                <span className="flex-1 min-w-0 truncate">查看全部{drillFullCount}笔 ›</span>
               </button>
             ) : null}
-            <div className="text-[11px] text-muted text-center mt-2">{drilled ? '点某一项，看是哪几笔' : '点任意一项查看二级分类'}</div>
           </>
         )}
       </div>
@@ -676,7 +686,7 @@ export function Stats() {
         />
         <TrendFilterRow
           label="封顶"
-          sub="超过的画成一个小尖、标出数字"
+          sub="超过的画成小尖"
           on={tf.cap}
           yuan={tf.capYuan}
           onToggle={(on) => setTf({ ...tf, cap: on })}
@@ -730,30 +740,12 @@ export function Stats() {
       <button type="button" className="card w-full p-4 mb-3 flex items-center gap-3 text-left active:opacity-70" onClick={() => nav('/stats/more', { state: { fromEntry: true } })}>
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-semibold">进阶分析</span>
-          <span className="block text-[11px] text-muted mt-0.5 truncate">消费日历、钱的流向、累计支出……可以自己挑显示哪几张</span>
         </span>
         <span className="text-muted shrink-0">›</span>
       </button>
 
       <RangeSheet open={rangeOpen} value={range} earliest={earliest} onChange={setRange} onClose={() => setRangeOpen(false)} />
 
-      <Sheet open={help} onClose={() => setHelp(false)} title="五大类的含义">
-        <div className="flex flex-col gap-3">
-          {roots.map((c, i) => (
-            <div key={c.id} className="flex gap-3">
-              <span className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0" style={{ background: categoryColor(c.name, i) }} />
-              <div className="min-w-0">
-                <div className="font-medium flex items-center gap-1.5">
-                  <CatIcon icon={c.icon} size={20} />
-                  {c.name}
-                </div>
-                <div className="text-sm text-muted">{c.note || '（未填写说明，可在设置页补充）'}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="text-xs text-muted mt-4">说明可以在「账户 → 设置 → 支出用途」里修改。</div>
-      </Sheet>
     </div>
   )
 }

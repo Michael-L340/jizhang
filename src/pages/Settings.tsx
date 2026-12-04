@@ -8,7 +8,7 @@ import { backupHealth, backupLine, CACHE_WARN_RATIO } from '../lib/backup'
 import { backupFilename, buildCsv, buildJson, exportTrustworthy, parseImport, readExportMeta, shareOrDownload, STALE_EXPORT_WARNING } from '../lib/csv'
 import { fmtIsoZh, nowIso, today } from '../lib/date'
 import { fmtReading, sortReadings } from '../lib/meter'
-import { changedCount, numPref } from '../lib/prefs'
+import { changedCount } from '../lib/prefs'
 import { checkForUpdate, hardReload } from '../lib/sw'
 import { RestoreFailed, useStore } from '../lib/store'
 import type { Snapshot } from '../types'
@@ -99,7 +99,6 @@ export function Settings() {
     const roots = categories.filter((c) => !c.parent_id && !c.is_archived)
     return {
       expenseRoots: roots.filter((c) => c.kind === 'expense').length,
-      children: categories.filter((c) => c.parent_id && !c.is_archived).length,
       incomeRoots: roots.filter((c) => c.kind === 'income').length,
     }
   }, [categories])
@@ -249,14 +248,14 @@ export function Settings() {
     ? `有 ${outboxCount} 笔还没上传，也没能存进这台设备：先别关 App，联网后会自动上传。`
     : syncFailed
     ? syncRetrying
-      ? '连接不上，正在自动重试。'
-      : `最近一次同步失败${syncError ? `：${syncError}` : ''}，点「同步」再试。`
+      ? '正在自动重试…'
+      : `同步失败${syncError ? `：${syncError}` : ''}`
     : backupChecked && backupFailed
-      ? '读不到备份状态：网络不通或登录过期，点上面那一格重试。'
+      ? '读不到备份状态，点「自动备份」重试'
       : cacheDegraded
-        ? '本机缓存写不进去，离线时看到的可能是旧数据，云端不受影响。'
+        ? '本机缓存写不进去，云端不受影响'
         : cacheWarn
-          ? `缓存快满了（${fmtBytes(cacheBytes)} / ${fmtBytes(cacheQuota ?? 0)}），没网时看到的可能是旧账本，云端不受影响。`
+          ? '本机缓存快满了，云端不受影响'
           : backupChecked
             ? backupLine(backup, nowIso())
             : ''
@@ -315,26 +314,23 @@ export function Settings() {
             )}
           </div>
         </div>
-        {statusNote ? <div className={`text-[11px] mt-2 ${(outboxUnsaved && outboxCount > 0) || syncFailed || cacheWarn || (backupChecked && backupFailed) ? 'text-expense' : backupTone === 'warn' ? 'text-adjust' : 'text-muted'}`}>{statusNote}</div> : null}
+        {statusNote ? <div className={`text-[11px] mt-2 ${syncFailed && syncRetrying && !(outboxUnsaved && outboxCount > 0) ? 'text-adjust' : (outboxUnsaved && outboxCount > 0) || syncFailed || cacheWarn || (backupChecked && backupFailed) ? 'text-expense' : backupTone === 'warn' ? 'text-adjust' : 'text-muted'}`}>{statusNote}</div> : null}
         {/* 核对备份和恢复结果时要拿这两个数去对，别只留百分比 */}
         <div className="text-[11px] text-muted mt-1 num">
           共 {csvSnapshot.transactions.length} 条记录 · 缓存 {fmtBytes(cacheBytes)}
-          {cacheQuota !== null ? ` / ${fmtBytes(cacheQuota)}` : '（上限由浏览器按设备容量给）'}
+          {cacheQuota !== null ? ` / ${fmtBytes(cacheQuota)}` : null}
         </div>
       </div>
 
       <Group title="分类与账户">
-        <Item icon="🏷️" label="分类管理" hint={`${stat.expenseRoots} 个支出大类 · ${stat.children} 个二级 · ${stat.incomeRoots} 个收入分类`} onClick={() => nav('/categories')} />
+        <Item icon="🏷️" label="分类管理" hint={`支出${stat.expenseRoots}类 · 收入${stat.incomeRoots}类`} onClick={() => nav('/categories')} />
         <Item icon="💳" label="账户" hint={`${assetsCount} 个资产 · ${accounts.length - assetsCount} 个白条`} onClick={() => setAccOpen(true)} />
       </Group>
 
       <Group title="生活">
-        <Item icon="⚡" label="用电记录" hint={lastMeter ? `电表上次 ${fmtReading(lastMeter.centi_kwh)} · ${fmtIsoZh(lastMeter.read_at)}` : '记电表读数，看每天用多少电'} onClick={() => nav('/power')} />
-      </Group>
-
-      {/* 设置 → 参数（2026-11-09，用户看效果图选「甲 · 单独一页」：以后参数会越来越多，设置页只多这一行）。和里外页面无关，两边一样 */}
-      <Group title="参数">
-        <Item icon="🎚️" label="参数" hint={`用电日均看近 ${numPref(prefs, 'power.avgDays')} 天 · ${prefsChanged ? `改过 ${prefsChanged} 项` : '都是默认'}`} onClick={() => nav('/params')} />
+        <Item icon="⚡" label="用电记录" hint={lastMeter ? `电表上次 ${fmtReading(lastMeter.centi_kwh)} · ${fmtIsoZh(lastMeter.read_at)}` : '还没记过'} onClick={() => nav('/power')} />
+        {/* 设置 → 参数（2026-11-09，用户看效果图选「甲 · 单独一页」：以后参数会越来越多，设置页只多这一行）。和里外页面无关，两边一样 */}
+        <Item icon="🎚️" label="参数" hint={prefsChanged ? `改过${prefsChanged}项` : '都是默认'} onClick={() => nav('/params')} />
       </Group>
 
       <Group title="备份与恢复">
@@ -367,7 +363,7 @@ export function Settings() {
             setBusy('upd')
             const r = await checkForUpdate()
             setBusy('')
-            showToast(r === 'unsupported' ? '此浏览器不支持自动更新' : '已检查：若有新版本，顶部会出现更新条')
+            showToast(r === 'unsupported' ? '此浏览器不支持自动更新' : '已检查，有新版本顶部会提示')
           }}
         />
         <Item
@@ -387,7 +383,7 @@ export function Settings() {
         <Item
           icon="🚪"
           label="退出登录"
-          hint={outboxCount > 0 ? `还有 ${outboxCount} 笔没上传，退出会丢掉` : '本机缓存会清除，云端不受影响'}
+          hint={outboxCount > 0 ? `还有 ${outboxCount} 笔没上传，退出会丢掉` : undefined}
           action="退出"
           danger
           onClick={async () => {
@@ -405,7 +401,7 @@ export function Settings() {
         />
       </Group>
 
-      <Sheet open={accOpen} onClose={() => setAccOpen(false)} title="账户 · 点一个改名">
+      <Sheet open={accOpen} onClose={() => setAccOpen(false)} title="账户">
         <div className="flex flex-col">
           {accounts
             .slice()
@@ -439,7 +435,7 @@ export function Settings() {
           </li>
           <li>把新密码粘进去回车，完成</li>
         </ol>
-        <div className="text-xs text-muted mb-3">忘了也有兜底：第二天早上会收到 GitHub 的备份失败邮件，到时再跑也来得及，只是那一晚没备份。</div>
+        <div className="text-xs text-muted mb-3">忘了也没事：第二天会收到GitHub的备份失败邮件，再跑也来得及。</div>
         <button type="button" className="w-full rounded-2xl bg-brand text-on-brand py-3 font-semibold" onClick={() => setPwDone(false)}>
           我知道了
         </button>
@@ -469,7 +465,6 @@ export function Settings() {
             )
           })}
         </div>
-        <div className="text-xs text-muted mt-3">滑过大约四分之一行宽松手就触发。删除可以在底部提示里撤销。</div>
       </Sheet>
 
       <Sheet open={pwOpen} onClose={() => setPwOpen(false)} title="修改密码">
@@ -493,9 +488,7 @@ export function Settings() {
         />
         {pwErr ? <div className="text-sm text-expense mb-2">{pwErr}</div> : null}
         <div className="rounded-xl bg-brand-soft text-brand-ink text-[13px] leading-relaxed px-3.5 py-2.5 mb-3">
-          <b>改完要同步给自动备份</b>——备份每晚拿这个密码登录拉数据，不同步今晚就开始失败。改完会再提示一次怎么做。
-          <br />
-          其他设备上的登录会在一小时内失效，要用新密码重新登。
+          <b>改完要同步给自动备份</b>，改完会提示怎么做。其他设备1小时内要重新登录。
         </div>
         <button type="button" disabled={busy === 'pw'} className="w-full rounded-2xl bg-brand text-on-brand py-3 font-semibold disabled:opacity-40" onClick={submitPassword}>
           {busy === 'pw' ? '提交中…' : '确认修改'}

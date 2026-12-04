@@ -51,7 +51,7 @@ export interface MoreEntry {
    * 顶上两个控件里，这张图跟着哪个走：
    *   'range' = 时间段按钮（近一年、本月……）；'month' = 只看月份选择器（那个月，或到那个月为止的 12 个月）；
    *   'now'   = 两个都不管，永远从今天往后看（白条未来负担：还没到期的账，和翻到哪个月、选哪段时间都没关系）。
-   * 页面据此写「钱的流向按这段时间算」；registry.test.ts 守着它和各图标题旁的区间真的一致。
+   * 页面据此决定要不要显示时间段按钮；registry.test.ts 守着它和各图标题旁的区间真的一致。
    */
   scope: 'range' | 'month' | 'now'
   build: (inp: MoreInput, ctx: BuildCtx) => MoreChart
@@ -109,16 +109,6 @@ export function pointMode(c: MoreChart): 'axis' | 'item' | null {
   return 'xAxis' in c.option ? 'axis' : 'item'
 }
 
-/** 统计页那句话，四张图统一：点一下只出提示框，不说的话用户会以为点坏了 */
-export const TAP_HINT = '点一下看明细，再点一下看流水。'
-
-/** 卡片底下那行小字：图自己的口径，能点的再补一句怎么点 */
-export function noteWithTap(c: MoreChart): string {
-  if (!pointMode(c)) return c.note
-  const n = c.note.trimEnd()
-  return n ? `${n}${/[。！？.!?]$/.test(n) ? '' : '。'}${TAP_HINT}` : TAP_HINT
-}
-
 /**
  * 算一张图。某一张图的算法出了错，只让那一张卡说「出错了」，别的卡照常——
  * 不然整页掉进页面级的 ErrorBoundary，别的好好的图跟着一起看不见。
@@ -128,6 +118,6 @@ export function buildSafely(k: MoreKey, inp: MoreInput, ctx: BuildCtx): MoreChar
     return MORE_CHARTS[k].build(inp, ctx)
   } catch (e) {
     console.error(`进阶分析「${k}」算不出来`, e)
-    return { key: k, title: MORE_CHARTS[k].title, note: '', option: null, empty: '这张图算的时候出错了，别的图不受影响' }
+    return { key: k, title: MORE_CHARTS[k].title, note: '', option: null, empty: '这张图出错了' }
   }
 }

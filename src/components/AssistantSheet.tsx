@@ -84,7 +84,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     addBubble({ who: 'me', text: msg, blocks: [] })
     // 明确断网：马上说，不发请求、不转圈
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      addBubble({ who: 'bot', text: '现在没网，助手用不了。记账不受影响，照常记，联网后自动上传。', blocks: [{ kind: 'fallback' }] })
+      addBubble({ who: 'bot', text: '没网，助手用不了。', blocks: [{ kind: 'fallback' }] })
       return
     }
     const gen = useAssistant.getState().gen
@@ -154,7 +154,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     } catch (e) {
       if (useAssistant.getState().gen !== gen) return
       const k = e instanceof AssistantError ? e.kind : 'upstream'
-      const say = ctl.signal.aborted && k === 'network' ? '停了。' : k === 'timeout' ? '网太慢，等不到回答。先用记一笔吧。' : k === 'network' ? '连不上，先用记一笔吧。' : k === 'auth' ? '登录过期了，重新登录后再试。' : k === 'busy' ? '助手暂时用不了，稍后再试。' : '出了点问题，再试一次。'
+      const say = ctl.signal.aborted && k === 'network' ? '停了。' : k === 'timeout' ? '网太慢，没等到回答。' : k === 'network' ? '连不上。' : k === 'auth' ? '登录过期了，重新登录后再试。' : k === 'busy' ? '助手暂时用不了，稍后再试。' : '出了点问题，再试一次。'
       patchBubble(bid, { waiting: false, text: say, blocks: k === 'timeout' || k === 'network' ? [{ kind: 'fallback' }] : [] })
     } finally {
       if (ctlRef.current === ctl) ctlRef.current = null
@@ -395,7 +395,7 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
       </button>
       {pickChild ? (
         <div className="px-3 pb-2.5">
-          <div className="text-xs text-muted mb-1.5">{path?.parent.name}下面记到哪一个？点一个，或者直接说</div>
+          <div className="text-xs text-muted mb-1.5">{path?.parent.name}记到哪个二级？</div>
           <div className="flex flex-wrap gap-1.5">
             {childrenOf(ctx.cats, d.parentId!).map((c) => (
               <button key={c.id} type="button" className="chip" style={{ padding: '6px 11px', fontSize: 13 }} onClick={() => set({ childId: c.id })}>
@@ -436,7 +436,7 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
           <span className="text-xs text-income">已记上 ✓</span>
         ) : (
           <>
-            <span className={`text-[11px] ${problem ? 'text-expense' : 'text-muted'}`}>{problem ?? (openEdit ? '' : '点卡片可以改')}</span>
+            <span className={`text-[11px] ${problem ? 'text-expense' : 'text-muted'}`}>{problem ?? ''}</span>
             <span className="flex gap-2 shrink-0">
               {openEdit ? (
                 <button type="button" className="rounded-full border border-line text-xs px-3 py-1" onClick={() => setOpenEdit(false)}>
@@ -501,7 +501,7 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
           ) : null}
         </span>,
       )}
-      {d.offset ? <div className="text-[11px] text-muted pb-2">{d.kind === 'income' ? '这笔收入不算收入，从下面选的支出分类里扣（退款）' : '这笔支出不算支出，从下面选的收入分类里扣（垫付）'}</div> : null}
+      {d.offset ? <div className="text-[11px] text-muted pb-2">{d.kind === 'income' ? '退款：从支出分类里扣' : '垫付：从收入分类里扣'}</div> : null}
       {row(
         '金额',
         <input
@@ -571,7 +571,7 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
         </>
       )}
       {row('日期', <input type="date" className="rounded-lg border border-line px-2 py-1" value={d.date} max={ctx.todayYmd} onChange={(e) => e.target.value && set({ date: e.target.value })} />)}
-      {row('备注', <input className="w-40 rounded-lg border border-line px-2 py-1" maxLength={40} value={d.note} placeholder="可不填" onChange={(e) => set({ note: e.target.value })} />)}
+      {row('备注', <input className="w-40 rounded-lg border border-line px-2 py-1" maxLength={40} value={d.note} onChange={(e) => set({ note: e.target.value })} />)}
     </div>
   )
 }
@@ -660,7 +660,7 @@ function MeterCard({ m, readings, onSave }: { m: MeterDraft; readings: MeterRead
           <span className="text-xs text-income">已记上 ✓</span>
         ) : (
           <>
-            <span className={`text-[11px] ${problem ? 'text-expense' : 'text-muted'}`}>{problem ?? (p?.lower ? '换表的话照样记，这一段不算用电' : openEdit ? '' : '点卡片可以改读数、时间')}</span>
+            <span className={`text-[11px] ${problem ? 'text-expense' : 'text-muted'}`}>{problem ?? (p?.lower ? '换表的话照样记，这一段不算用电' : '')}</span>
             <span className="flex gap-2 shrink-0">
               {openEdit ? (
                 <button type="button" className="rounded-full border border-line text-xs px-3 py-1" onClick={() => setOpenEdit(false)}>
@@ -726,7 +726,7 @@ function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
         <span className="text-xs text-muted">{f.count}笔</span>
       </div>
       <div className="text-[11px] text-muted num">
-        比上一段（{md(f.prev.from)}–{md(f.prev.to)}）{diff >= 0 ? '多' : '少'} <span className={good ? 'text-income' : 'text-expense'}>{fmtYuan(Math.abs(diff))}</span>
+        比上一段{diff >= 0 ? '多' : '少'}<span className={good ? 'text-income' : 'text-expense'}>{fmtYuan(Math.abs(diff))}</span>
         {q.kind === 'expense' ? ` · 日均 ${fmtYuan(f.dailyAvg)}` : ''}
       </div>
       {f.parts.length > 1 ? (
@@ -760,10 +760,7 @@ function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
         </div>
       ) : null}
       <button type="button" className="mt-2 w-full flex items-center justify-between rounded-lg bg-brand-soft px-3 py-2 text-xs text-brand-ink" onClick={() => p.go(ledgerLinkOf(q))}>
-        <span>
-          在流水里看：{md(q.from)}–{md(q.to)}
-          {q.parentId ? ` · ${name}` : ''}
-        </span>
+        <span>看流水</span>
         <span>›</span>
       </button>
     </div>

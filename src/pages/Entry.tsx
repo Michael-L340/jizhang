@@ -469,7 +469,7 @@ export function Entry() {
       return
     }
     const catName =
-      (offset && catSide ? '抵消 · ' : '') +
+      (offset && catSide && !linked ? '抵消 · ' : '') +
       (linked
         ? `抵 ${md(linked.date)} ${linkName(linked)}`
         : catSide === 'expense'
@@ -574,7 +574,7 @@ export function Entry() {
             <div className="mb-3">
               <div className="w-full rounded-xl px-3 py-2.5 flex items-center gap-3 bg-brand-soft border border-brand">
                 <button type="button" className="flex-1 min-w-0 text-left" onClick={() => setPickOpen(true)}>
-                  <span className="block text-xs text-muted">抵这一笔 · 分类跟着它</span>
+                  <span className="block text-xs text-muted">抵这一笔</span>
                   <span className="block text-[14px] truncate">
                     {linkName(linked)} · {md(linked.date)}
                     {linked.category_id && catMap.get(linked.category_id) && linked.note ? ` · ${catMap.get(linked.category_id)!.name}` : ''}
@@ -588,8 +588,8 @@ export function Entry() {
                   ✕
                 </button>
               </div>
-              {linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">这一笔之前已经{linked.type === 'expense' ? '退过' : '扣过'} ¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
-              {cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">比这一笔{linkLeft < linked.amount ? '剩下' : ''}的 ¥{fmtYuan(Math.max(0, linkLeft))} 还多，确定没输错？</div> : null}
+              {linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">之前已{linked.type === 'expense' ? '退' : '扣'}¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
+              {cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">超过{linkLeft < linked.amount ? '剩下' : '这一笔'}的¥{fmtYuan(Math.max(0, linkLeft))}，没输错？</div> : null}
             </div>
           ) : (
             <button type="button" className="w-full rounded-xl bg-card border border-line px-3 py-2.5 mb-2 flex items-center justify-between text-sm" onClick={() => setPickOpen(true)}>
@@ -661,7 +661,7 @@ export function Entry() {
                 {/* 到期日由账户的还款日决定，不再是写死的「下个月」：京东 17 号的话
                     9/6 下单就是 9/17 到期。所以这行提示要跟着账户变。 */}
                 <div className="text-xs text-muted mb-1">
-                  分期{creditAcc?.repay_day ? ` · ${creditAcc.name}每月 ${creditAcc.repay_day} 号还款` : ' · 先用后付，确认收货后几天扣'}
+                  分期{creditAcc?.repay_day ? ` · 每月${creditAcc.repay_day}号还款` : ''}
                 </div>
                 <ChipGroup options={INST_OPTS} value={inst} onChange={setInst} />
                 {inst === 'custom' ? (
@@ -676,12 +676,12 @@ export function Entry() {
                 ) : null}
                 {plan ? (
                   <div className="text-[11px] text-muted mt-1.5 num">
-                    每期 ¥{fmtYuan(plan[0].amount)}
-                    {plan.length > 1 && plan[plan.length - 1].amount !== plan[0].amount ? `，最后一期 ¥${fmtYuan(plan[plan.length - 1].amount)}` : ''}
+                    每期¥{fmtYuan(plan[0].amount)}
+                    {plan.length > 1 && plan[plan.length - 1].amount !== plan[0].amount ? `，最后一期¥${fmtYuan(plan[plan.length - 1].amount)}` : ''}
                     {' · '}
                     {plan.length <= 3
-                      ? plan.map((x) => `${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8))} 到期`).join('、')
-                      : `${Number(plan[0].date.slice(5, 7))}/${Number(plan[0].date.slice(8))} 起，到 ${plan[plan.length - 1].ym.replace('-', ' 年 ')} 月`}
+                      ? plan.map((x) => `${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8))}`).join('、') + '到期'
+                      : `${Number(plan[0].date.slice(5, 7))}/${Number(plan[0].date.slice(8))}起，到${plan[plan.length - 1].ym.slice(0, 4)}年${Number(plan[plan.length - 1].ym.slice(5, 7))}月`}
                   </div>
                 ) : null}
               </div>
@@ -694,7 +694,7 @@ export function Entry() {
             {fmtDateRel(date)}
           </button>
           <button type="button" className={`chip flex-1 min-w-0 text-left truncate ${note ? '' : 'text-muted'}`} onClick={toggleNote}>
-            {note || '备注（可不填）'}
+            {note || '备注'}
           </button>
           {/* 「抵消」「外面隐藏」收进「⋯」；开着的在这里露一个亮着的胶囊，点它就关（用户 2026-12-01 看原型定的） */}
           {offset && canOffset ? (
@@ -752,7 +752,7 @@ export function Entry() {
         </div>
         <div className={`expand ${more ? 'open' : ''}`}>
           <div>
-            <input ref={noteRef} className="w-full rounded-xl bg-card border border-line px-3 py-2 mb-3" placeholder="备注（可不填）" value={note} onChange={(e) => setNote(e.target.value)} />
+            <input ref={noteRef} className="w-full rounded-xl bg-card border border-line px-3 py-2 mb-3" placeholder="备注" value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
         </div>
         <DatePicker

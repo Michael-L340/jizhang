@@ -325,8 +325,7 @@ export function Ledger() {
             ) : all ? (
               // 全部模式：不算「有史以来的支出」（没人要看），只报笔数；开了筛选才把筛出来的收支写上
               <>
-                {filtered ? `已筛选：${filterText} · ` : ''}
-                共 {hits.count} 笔
+                {filtered ? `${filterText} · 共${hits.count}笔` : ''}
                 {filtered && hits.expense ? (
                   <>
                     {' · '}支出 <span className="text-expense">{fmtYuan(hits.expense)}</span>
@@ -340,7 +339,7 @@ export function Ledger() {
               </>
             ) : (
               <>
-            {filtered ? `已筛选：${filterText} · ` : ''}
+            {filtered ? `${filterText} · ` : ''}
             {sum.expense || sum.income ? (
               <>
                 {sum.expense ? (
@@ -410,7 +409,7 @@ export function Ledger() {
                 <button type="button" className="text-left" onClick={() => gotoDay(g.date)}>
                   {fmtDateZh(g.date)}
                   {fmtDateRel(g.date) === '今天' || fmtDateRel(g.date) === '昨天' ? ` · ${fmtDateRel(g.date)}` : ''}
-                  <span className="ml-1 text-brand-ink">看这一天 ›</span>
+                  <span className="ml-1 text-brand-ink">›</span>
                 </button>
               ) : (
                 <span>
@@ -449,7 +448,7 @@ export function Ledger() {
       )}
       {hasMore ? (
         <div ref={moreRef} className="text-center text-xs text-muted py-6">
-          往下翻加载更早的
+          加载中…
         </div>
       ) : sectioned && groups.length ? (
         <div className="text-center text-xs text-muted pt-6">没有更早的了</div>

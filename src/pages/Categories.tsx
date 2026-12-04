@@ -90,7 +90,7 @@ export function Categories() {
   }
 
   async function editNote(c: Category) {
-    const note = window.prompt(`「${c.name}」的含义说明`, c.note ?? '')
+    const note = window.prompt(`「${c.name}」的说明`, c.note ?? '')
     if (note !== null && note.trim() !== (c.note ?? '')) await updateCategory(c.id, { note: note.trim() || null })
   }
 
@@ -108,9 +108,15 @@ export function Categories() {
           ‹ 设置
         </button>
         <span className="text-lg font-bold">分类管理</span>
-        <button type="button" className="text-xs text-muted px-1 py-1" onClick={() => setShowArchived(!showArchived)}>
-          {showArchived ? '隐藏归档' : '显示归档'}
-        </button>
+        <div className="flex items-center gap-1">
+          <button type="button" className="text-xs text-muted px-1 py-1" onClick={() => setShowArchived(!showArchived)}>
+            {showArchived ? '隐藏归档' : '显示归档'}
+          </button>
+          <HelpTip title="分类">
+            <p>点图标换图标，点名字展开二级。二级没设图标时按名字自动选一个。</p>
+            <p>分类只能归档不能删除。改名和移动会影响已有记录的统计归属。</p>
+          </HelpTip>
+        </div>
       </div>
       <AssistantRow className="mb-3" />
 
@@ -155,9 +161,7 @@ export function Categories() {
                   onClick={() => (hasChildren ? setOpenId(expanded ? null : p.id) : setEditCat(p))}
                 >
                   <span className={`block font-medium truncate ${p.is_archived ? 'line-through opacity-50' : ''}`}>{p.name}</span>
-                  <span className="block text-xs text-muted truncate">
-                    {[hasChildren ? `${kids.length} 个二级` : '', p.note ?? ''].filter(Boolean).join(' · ')}
-                  </span>
+                  {p.note ? <span className="block text-xs text-muted truncate">{p.note}</span> : null}
                 </button>
                 {hasChildren ? (
                   <button type="button" className="p-1 text-muted shrink-0" onClick={() => setOpenId(expanded ? null : p.id)} aria-label="展开">
@@ -227,13 +231,6 @@ export function Categories() {
         ) : null}
       </div>
 
-      <div className="flex justify-end px-1">
-        <HelpTip title="分类">
-          <p>点图标换图标，点名字展开二级。二级没设图标时按名字自动选一个。</p>
-          <p>分类只能归档不能删除。改名和移动会影响已有记录的统计归属。</p>
-        </HelpTip>
-      </div>
-
       {/* 单个分类的操作 */}
       <Sheet
         open={Boolean(editCat)}
@@ -245,7 +242,7 @@ export function Categories() {
       >
         {editCat && moving ? (
           <>
-            <div className="text-sm text-muted mb-2">移动到哪个大类？该分类下所有历史记录都会跟着变。</div>
+            <div className="text-sm text-muted mb-2">移到哪个大类？</div>
             <div className="flex flex-col">
               {categories
                 .filter((r) => !r.parent_id && r.kind === editCat.kind && r.id !== editCat.parent_id && !r.is_archived)
@@ -287,7 +284,7 @@ export function Categories() {
               }}
             />
             <Action
-              label={editCat.note ? '改含义说明' : '加含义说明'}
+              label={editCat.note ? '改说明' : '加说明'}
               onClick={async () => {
                 await editNote(editCat)
                 setEditCat(null)
@@ -302,7 +299,7 @@ export function Categories() {
             />
             {editCat.parent_id ? <Action label="移动到其他大类" onClick={() => setMoving(true)} /> : null}
             <Action
-              label={editCat.is_archived ? '取消归档' : '归档（不再出现在记账页）'}
+              label={editCat.is_archived ? '取消归档' : '归档'}
               danger={!editCat.is_archived}
               onClick={async () => {
                 await updateCategory(editCat.id, { is_archived: !editCat.is_archived })
@@ -313,11 +310,10 @@ export function Categories() {
               {/* countById 是按分类 ID 精确计数的，对一级分类来说只数到「直接记在这一级、
                   没选二级」的那些，而收起来的列表里显示的是含二级的合计——同一个分类
                   在同一个页面出现两个数字。这里改成和列表一致，并把差额说清楚。 */}
-              这个分类下现有 {countOf(editCat)} 笔记录
+              共{countOf(editCat)}笔
               {!editCat.parent_id && countOf(editCat) !== (countById.get(editCat.id) ?? 0)
-                ? `，其中 ${countById.get(editCat.id) ?? 0} 笔直接记在这一级、没选二级`
+                ? `，其中${countById.get(editCat.id) ?? 0}笔没选二级`
                 : ''}
-              。
             </div>
           </div>
         ) : null}

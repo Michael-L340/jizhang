@@ -72,9 +72,6 @@ export function IconPicker({ value, onPick, groups, fallbackGroup = '主食餐�
     <div>
       <div className="flex items-baseline justify-between px-0.5 pb-1.5 text-xs text-muted">
         <span>{curGroup?.name ?? ''}</span>
-        <span className="num">
-          {cur ? `第 ${cur.pageInGroup + 1}/${cur.pagesInGroup} 页` : ''}
-        </span>
       </div>
 
       <div

@@ -100,7 +100,6 @@ export function Home() {
           {fmtMonthZh(ym)}
         </Link>
         <span className="flex items-center gap-2">
-          <span className="text-xs text-muted">{syncing ? '同步中…' : ''}</span>
           <AssistantButton />
         </span>
       </div>
@@ -112,7 +111,7 @@ export function Home() {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="text-brand-ink shrink-0">
             <path d="M12 16V4M8 8l4-4 4 4M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" />
           </svg>
-          <span className="flex-1 min-w-0 truncate text-xs text-brand-ink">{outboxCount} 笔还没上传，联网后自动补</span>
+          <span className="flex-1 min-w-0 truncate text-xs text-brand-ink">{outboxCount}笔待上传</span>
           <button
             type="button"
             className="shrink-0 rounded-full bg-brand text-on-brand text-xs font-medium px-3 py-1 disabled:opacity-60"
@@ -131,7 +130,7 @@ export function Home() {
             <path d="M12 9v4.5M12 17h.01M10.6 3.9L2.5 17.6A1.6 1.6 0 003.9 20h16.2a1.6 1.6 0 001.4-2.4L13.4 3.9a1.6 1.6 0 00-2.8 0z" />
           </svg>
           <span className={`flex-1 min-w-0 truncate text-xs ${syncRetrying ? 'text-brand-ink' : 'text-expense'}`}>
-            {syncRetrying ? `连接不上，正在自动重试…${syncError ? `（${syncError}）` : ''}` : `同步失败，数据可能不是最新${syncError ? `：${syncError}` : ''}`}
+            {syncRetrying ? '正在自动重试…' : `同步失败${syncError ? `：${syncError}` : ''}`}
           </span>
           <button
             type="button"
@@ -156,7 +155,7 @@ export function Home() {
             <span className="block num text-sm font-medium text-income">今日收入 +{fmtYuan(dayStat.income)}</span>
           ) : null}
           {/* 笔数用户说不需要看，只留一个「可以点」的箭头 */}
-          <span className="block text-xs text-muted mt-0.5">{dayStat.count || dayStat.income ? '›' : '还没记账 ›'}</span>
+          <span className="block text-xs text-muted mt-0.5">›</span>
         </span>
       </Link>
 
@@ -177,10 +176,10 @@ export function Home() {
         </div>
         <div className="mt-3 pt-3 border-t border-line flex justify-between items-baseline text-sm">
           <span className="text-muted">
-            储蓄率<span className="text-[11px] ml-1.5">结余 ÷ 收入</span>
+            储蓄率
           </span>
           <span className="num font-medium">
-            {sum.savingRate === null ? <span className="text-muted">本月没有收入</span> : `${(sum.savingRate * 100).toFixed(1)}%`}
+            {sum.savingRate === null ? <span className="text-muted">—</span> : `${(sum.savingRate * 100).toFixed(1)}%`}
           </span>
         </div>
         {/* 用电入口（用户 2026-10-16：放「储蓄率之下」，和储蓄率一样带小字、日均加粗，不写「/天」，不要图标；右边只有加粗的日均（「本月约 N 度」用户说不用了））。点进用电页；和里外页面无关，两边一样 */}

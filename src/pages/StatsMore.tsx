@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { accountColor } from '../components/AccountIcon'
 import { AssistantRow } from '../components/AssistantButton'
 import type { ChartOption } from '../components/Chart'
+import { HelpTip } from '../components/HelpTip'
 import { MonthPicker } from '../components/MonthPicker'
 import { RANGE_LABEL, RangeSheet, type RangeValue } from '../components/RangeSheet'
 import { Sheet } from '../components/Sheet'
@@ -15,7 +16,7 @@ import { fmtDateZh, monthOf, today } from '../lib/date'
 import { outerBook } from '../lib/facade'
 import { usePersistedState, useRecentState } from '../lib/hooks'
 import { defaultLayout, LAYOUT_STORAGE_KEY, moveShown, normalizeLayout, panelGroups, shownKeys, switchKey, type MoreKey, type MoreLayout } from '../lib/more/layout'
-import { buildSafely, MORE_CHARTS, noteWithTap, pointMode, rangeHint } from '../lib/more/registry'
+import { buildSafely, MORE_CHARTS, pointMode, rangeHint } from '../lib/more/registry'
 import type { MoreChart, MoreInput, MoreTile } from '../lib/more/types'
 import { rangeBounds } from '../lib/range'
 import { useActiveAccounts, useStore } from '../lib/store'
@@ -124,11 +125,10 @@ export function StatsMore() {
       {/* 和统计页一样：助手在月份栏下面一行 */}
       <AssistantRow className="-mt-1 mb-2" />
 
-      {/* 时间段按钮只管一部分图（registry 的 scope）：写明是哪几张，其余跟着上面的月份。
+      {/* 时间段按钮只管一部分图（registry 的 scope），其余跟着上面的月份。
           打开的图没有一张跟它走时整行不显示——换了也没图会变，留着只会让人以为按钮坏了 */}
       {hint ? (
-        <div className="flex items-center justify-between gap-2 px-1 pb-2">
-          <span className="text-[12px] text-muted min-w-0">{hint}</span>
+        <div className="flex items-center justify-end gap-2 px-1 pb-2">
           <button type="button" className="chip flex items-center gap-1 shrink-0" style={{ padding: '5px 10px' }} onClick={() => setRangeOpen(true)}>
             {range.kind === 'custom' ? `${fmtDateZh(start, false)}-${fmtDateZh(end, false)}` : RANGE_LABEL[range.kind]}
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-muted">
@@ -139,7 +139,7 @@ export function StatsMore() {
       ) : null}
 
       {charts.length === 0 ? (
-        <div className="card px-4 py-10 text-center text-sm text-muted">一张图都没开。点右上角「自定义」挑几张来看。</div>
+        <div className="card px-4 py-10 text-center text-sm text-muted">一张图都没开</div>
       ) : (
         charts.map((c) => <MoreCard key={c.key} c={c} onGo={go} />)
       )}
@@ -147,14 +147,13 @@ export function StatsMore() {
       {/* 第二批十张默认都不显示，右上角「自定义」不起眼，翻到底告诉一声还有几张（N = 0 不显示） */}
       {groups.off.length > 0 ? (
         <button type="button" className="w-full py-3 text-center text-[13px] text-muted active:opacity-70" onClick={() => setCustomOpen(true)}>
-          还有 {groups.off.length} 张图没打开 · <span className="text-brand-ink">自定义 ›</span>
+          还有{groups.off.length}张 · <span className="text-brand-ink">自定义 ›</span>
         </button>
       ) : null}
 
       <RangeSheet open={rangeOpen} value={range} earliest={earliest} onChange={setRange} onClose={() => setRangeOpen(false)} />
 
       <Sheet open={customOpen} onClose={() => setCustomOpen(false)} title="自定义">
-        <div className="text-[12px] text-muted mt-1 mb-1">显示中的图按这个顺序从上往下排，箭头调顺序；新打开的排到最后。</div>
         <PanelGroup label="显示中" keys={groups.on} on onSwitch={(k) => save(switchKey(layout, k))} onMove={(k, d) => save(moveShown(layout, k, d))} />
         <PanelGroup label="没显示" keys={groups.off} on={false} onSwitch={(k) => save(switchKey(layout, k))} />
         <button type="button" className="w-full mt-3 py-2.5 rounded-xl bg-bg text-sm text-muted" onClick={() => save(defaultLayout())}>
@@ -240,16 +239,24 @@ function PanelGroup({
   )
 }
 
-/** 一张图一张卡：标题（旁边是实际算的那段时间）、图（或者那句「没数据」）、小数字、底下一行口径 */
+/** 一张图一张卡：标题（旁边是实际算的那段时间，右边「?」里是口径）、图（或者那句「没数据」）、小数字 */
 function MoreCard({ c, onGo }: { c: MoreChart; onGo: (q: string | null) => void }) {
   const tap = pointMode(c)
   const h = c.height ?? 220
   const onPoint = c.onPoint
   return (
     <div className="card p-4 mb-3">
-      <div className="text-sm font-semibold mb-2">
-        {c.title}
-        {c.span ? <span className="num text-[11px] font-normal text-muted ml-1.5">· {c.span}</span> : null}
+      <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="text-sm font-semibold min-w-0">
+          {c.title}
+          {c.span ? <span className="num text-[11px] font-normal text-muted ml-1.5">· {c.span}</span> : null}
+        </div>
+        {/* 口径说明收进「?」（卡片里不放说明文字，用户 2026-12-04：页面太冗杂） */}
+        {c.note ? (
+          <HelpTip title={c.title}>
+            <p>{c.note}</p>
+          </HelpTip>
+        ) : null}
       </div>
       {c.empty ? (
         <div className="text-sm text-muted py-10 text-center">{c.empty}</div>
@@ -264,7 +271,6 @@ function MoreCard({ c, onGo }: { c: MoreChart; onGo: (q: string | null) => void 
         </Suspense>
       ) : null}
       {c.tiles?.length ? <Tiles tiles={c.tiles} onGo={onGo} /> : null}
-      <div className="text-[11px] text-muted mt-2 leading-relaxed">{noteWithTap(c)}</div>
     </div>
   )
 }
