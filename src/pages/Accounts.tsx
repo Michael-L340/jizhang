@@ -247,6 +247,7 @@ export function Accounts() {
   const [repayInput, setRepayInput] = useState<string | null>(null)
   /** 往后几期默认收起来（用户 2026-12-01：「往后还多少应该收起来，可以展开」） */
   const [upOpen, setUpOpen] = useState(false)
+  const [repaysOpen, setRepaysOpen] = useState(false)
   const [fromOpen, setFromOpen] = useState(false)
   /**
    * 金额和勾的对不上时差额是什么（用户 2026-12-01：「修改了额度，那么一样视作全部还款了」，差额选的「甲」记校准）。
@@ -317,6 +318,7 @@ export function Accounts() {
     setPicked(new Set(b.rows.filter((r) => r.paid < r.due.amount).map((r) => `${r.tx.id}#${r.due.seq}`)))
     setRepayInput(null)
     setUpOpen(false)
+    setRepaysOpen(false)
     setFromOpen(false)
     setLessMode('free')
     setMoreMode('fee')
@@ -1044,8 +1046,14 @@ export function Accounts() {
 
             {!editingRepay && recentRepays.length ? (
               <>
-                <div className="text-xs text-muted mt-3 mb-1">最近还款</div>
-                <div className="mb-1">
+                {/* 最近还款也收起来，点开才列（用户 2026-12-04：「白条最近还款也可以收起来吧，太多了」） */}
+                <button type="button" className="w-full flex items-center justify-between py-2.5 border-t border-line text-xs" onClick={() => setRepaysOpen(!repaysOpen)}>
+                  <span className="text-muted">
+                    最近还款 · {recentRepays.length}笔
+                  </span>
+                  <span className="text-brand-ink">{repaysOpen ? '▴' : '▾'}</span>
+                </button>
+                {repaysOpen ? <div className="mb-1">
                   {recentRepays.map((t) => {
                     const d = diffsOf(t.id, creditTarget2).reduce((s, x) => s + x.amount, 0)
                     return (
@@ -1062,7 +1070,7 @@ export function Accounts() {
                       </button>
                     )
                   })}
-                </div>
+                </div> : null}
               </>
             ) : null}
             <button
