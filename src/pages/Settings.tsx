@@ -105,8 +105,8 @@ export function Settings() {
 
   async function submitPassword() {
     setPwErr('')
-    if (!pw0) return setPwErr('先输入当前密码')
-    if (pw1.length < 6) return setPwErr('密码至少 6 位')
+    if (!pw0) return setPwErr('请输入当前密码')
+    if (pw1.length < 6) return setPwErr('密码至少6位')
     if (pw1 !== pw2) return setPwErr('两次输入不一致')
     setBusy('pw')
     try {
@@ -138,7 +138,7 @@ export function Settings() {
     setBusy('csv')
     try {
       const r = await shareOrDownload(backupFilename('csv', today(), trustworthy), buildCsv(csvSnapshot), 'text/csv')
-      showToast(r === 'shared' ? '已打开分享' : '已下载 CSV')
+      showToast(r === 'shared' ? '已打开分享' : '已下载CSV')
     } finally {
       setBusy('')
     }
@@ -150,7 +150,7 @@ export function Settings() {
     try {
       const content = buildJson(snapshot, { synced: trustworthy, lastSync })
       const r = await shareOrDownload(backupFilename('json', today(), trustworthy), content, 'application/json')
-      showToast(r === 'shared' ? '已打开分享' : '已下载 JSON 备份')
+      showToast(r === 'shared' ? '已打开分享' : '已下载JSON备份')
     } finally {
       setBusy('')
     }
@@ -174,10 +174,10 @@ export function Settings() {
       try {
         snap = parseImport(text)
         if (restore && (!snap.accounts.length || !snap.categories.length)) {
-          throw new Error('这个文件里没有账户或分类，不像是一份完整备份')
+          throw new Error('文件缺少账户或分类，不是完整备份')
         }
       } catch (e) {
-        setImportErr(`${friendlyError(e)}。已停止，云端一条数据都没动，账本原封不动。`)
+        setImportErr(`${friendlyError(e)}。已中止，云端数据未改动。`)
         return
       }
       if (restore) {
@@ -188,36 +188,36 @@ export function Settings() {
         // 文件比功能早不是用户的错，现在的读数原样保留（写进要恢复的快照里）
         if (!/"meter_readings"\s*:/.test(text) && meter_readings.length) {
           snap = { ...snap, meter_readings }
-          warn.push(`这个备份文件比「用电记录」早，里面没有电表读数；现在的 ${meter_readings.length} 条读数会原样保留。`)
+          warn.push(`此备份早于「用电记录」功能，不含电表读数；现有${meter_readings.length}条读数保留不变。`)
         }
         // 0013 之前的备份没有用电备注这一节，同理原样保留
         if (!/"meter_notes"\s*:/.test(text) && meter_notes.length) {
           snap = { ...snap, meter_notes }
-          warn.push(`这个备份文件里没有用电备注；现在的 ${meter_notes.length} 条备注会原样保留。`)
+          warn.push(`此备份不含用电备注；现有${meter_notes.length}条备注保留不变。`)
         }
         // 0014 之前的备份没有参数这一节，同理原样保留
         if (!/"prefs"\s*:/.test(text) && prefs.length) {
           snap = { ...snap, prefs }
-          warn.push(`这个备份文件里没有参数设置；现在的 ${prefs.length} 项参数会原样保留。`)
+          warn.push(`此备份不含参数设置；现有${prefs.length}项参数保留不变。`)
         }
-        if (meta.synced === false) warn.push('注意：这个备份文件导出时本机还没同步过云端，它自己标了「未同步」，里面的账可能不全。')
-        if (!trustworthy) warn.push('注意：这次打开 App 后还没成功同步过。万一恢复中途失败，自动退回用的是本机现在这份数据，可能比云端少几条。')
+        if (meta.synced === false) warn.push('注意：此备份导出时未与云端同步（已标记「未同步」），数据可能不完整。')
+        if (!trustworthy) warn.push('注意：本次启动后尚未同步成功。若恢复中途失败，会回退到本机当前数据，可能少于云端。')
         // 待传队列不会被恢复清掉——那几笔是用户真记过的账，丢了没处找。
         // 但恢复完它们会补传上去，结果是「备份 + 这几笔」，得先说清楚，不能让人以为恢复完就是备份原样。
-        if (outboxCount > 0) warn.push(`注意：还有 ${outboxCount} 笔没上传到云端。恢复完成后它们会自动补上去，所以最终结果是「这个备份文件 + 这 ${outboxCount} 笔」，不是备份文件原样。`)
+        if (outboxCount > 0) warn.push(`注意：有${outboxCount}笔未上传，恢复后会自动上传，最终结果为「备份文件+这${outboxCount}笔」，而非备份原样。`)
         const ok = window.confirm(
-          `整库恢复会先删掉云端现在的 ${accounts.length} 个账户、${categories.length} 个分类、${csvSnapshot.transactions.length} 条流水、${meter_readings.length} 条电表读数，` +
-            `再按这个文件重建成 ${snap.accounts.length} 个账户、${snap.categories.length} 个分类、${snap.transactions.length} 条流水、${snap.meter_readings.length} 条电表读数。\n\n` +
+          `整库恢复会先删除云端现有的${accounts.length}个账户、${categories.length}个分类、${csvSnapshot.transactions.length}条流水、${meter_readings.length}条电表读数，` +
+            `再按此文件重建为${snap.accounts.length}个账户、${snap.categories.length}个分类、${snap.transactions.length}条流水、${snap.meter_readings.length}条电表读数。\n\n` +
             (warn.length ? `${warn.join('\n\n')}\n\n` : '') +
-            '文件已经逐条查过，能导进去。中途万一断网会自动退回操作前的样子。\n\n请先确认这个备份文件还在手机或电脑里。继续？',
+            '文件已逐条校验通过。中途断网会自动回退到操作前状态。\n\n请确认备份文件已妥善保存。是否继续？',
         )
         if (!ok) return
         await restoreSnapshot(snap)
         showToast('整库恢复完成')
       } else {
         const ok = window.confirm(
-          `合并导入 ${snap.accounts.length} 个账户、${snap.categories.length} 个分类、${snap.transactions.length} 条流水。` +
-            '只补回云端没有的记录，已有的（同 ID）一条不动、不会被覆盖。继续？',
+          `合并导入${snap.accounts.length}个账户、${snap.categories.length}个分类、${snap.transactions.length}条流水。` +
+            '仅导入云端没有的记录，已有记录（同ID）不会被覆盖。是否继续？',
         )
         if (!ok) return
         await importSnapshot(snap)
@@ -228,7 +228,7 @@ export function Settings() {
       setImportErr(
         e instanceof RestoreFailed
           ? e.message
-          : `${restore ? '整库恢复' : '导入'}失败：${friendlyError(e)}。已经写进去的部分不会自动撤销，用同一个文件再走一遍是安全的（同 ID 覆盖）。`,
+          : `${restore ? '整库恢复' : '导入'}失败：${friendlyError(e)}。已写入的部分不会自动撤销，可用同一文件重新导入（同ID覆盖）。`,
       )
     } finally {
       setBusy('')
@@ -242,20 +242,20 @@ export function Settings() {
   // 还没写过（0）就画一道杠：光秃秃一个「0」看着像坏了
   const cacheCell = cacheBytes <= 0 ? '—' : cachePct === null ? fmtBytes(cacheBytes) : cachePct < 1 ? '<1%' : `${cachePct}%`
   const backupTone = !backupChecked || backupFailed || health === 'none' ? 'muted' : health === 'stale' ? 'warn' : 'ok'
-  const backupText = !backupChecked ? '读取中…' : backupFailed ? '读不到' : health === 'ok' ? '正常' : health === 'stale' ? '好像停了' : '未启用'
+  const backupText = !backupChecked ? '读取中…' : backupFailed ? '读取失败' : health === 'ok' ? '正常' : health === 'stale' ? '可能已停止' : '未启用'
   // 状态卡下面那一行：有问题说问题，没问题就报一句上次备份
   const statusNote = outboxUnsaved && outboxCount > 0
-    ? `有 ${outboxCount} 笔还没上传，也没能存进这台设备：先别关 App，联网后会自动上传。`
+    ? `有${outboxCount}笔未上传且本机保存失败，请勿关闭App，联网后会自动上传。`
     : syncFailed
     ? syncRetrying
       ? '正在自动重试…'
       : `同步失败${syncError ? `：${syncError}` : ''}`
     : backupChecked && backupFailed
-      ? '读不到备份状态，点「自动备份」重试'
+      ? '备份状态读取失败，请点「自动备份」重试'
       : cacheDegraded
-        ? '本机缓存写不进去，云端不受影响'
+        ? '本机缓存写入失败，云端不受影响'
         : cacheWarn
-          ? '本机缓存快满了，云端不受影响'
+          ? '本机缓存即将用满，云端不受影响'
           : backupChecked
             ? backupLine(backup, nowIso())
             : ''
@@ -283,7 +283,7 @@ export function Settings() {
             </span>
             <span className={`block text-[13px] font-semibold ${syncFailed ? 'text-expense' : ''}`}>
               <Dot tone={syncing ? 'muted' : syncFailed ? 'bad' : lastSync ? 'ok' : 'muted'} />
-              {syncing ? '同步中…' : syncFailed ? '失败' : lastSync ? fmtIsoZh(lastSync) : '尚未'}
+              {syncing ? '同步中…' : syncFailed ? '失败' : lastSync ? fmtIsoZh(lastSync) : '未同步'}
             </span>
           </button>
           <button
@@ -317,20 +317,20 @@ export function Settings() {
         {statusNote ? <div className={`text-[11px] mt-2 ${syncFailed && syncRetrying && !(outboxUnsaved && outboxCount > 0) ? 'text-adjust' : (outboxUnsaved && outboxCount > 0) || syncFailed || cacheWarn || (backupChecked && backupFailed) ? 'text-expense' : backupTone === 'warn' ? 'text-adjust' : 'text-muted'}`}>{statusNote}</div> : null}
         {/* 核对备份和恢复结果时要拿这两个数去对，别只留百分比 */}
         <div className="text-[11px] text-muted mt-1 num">
-          共 {csvSnapshot.transactions.length} 条记录 · 缓存 {fmtBytes(cacheBytes)}
+          共{csvSnapshot.transactions.length}条记录 · 缓存{fmtBytes(cacheBytes)}
           {cacheQuota !== null ? ` / ${fmtBytes(cacheQuota)}` : null}
         </div>
       </div>
 
       <Group title="分类与账户">
         <Item icon="🏷️" label="分类管理" hint={`支出${stat.expenseRoots}类 · 收入${stat.incomeRoots}类`} onClick={() => nav('/categories')} />
-        <Item icon="💳" label="账户" hint={`${assetsCount} 个资产 · ${accounts.length - assetsCount} 个白条`} onClick={() => setAccOpen(true)} />
+        <Item icon="💳" label="账户" hint={`${assetsCount}个资产 · ${accounts.length - assetsCount}个白条`} onClick={() => setAccOpen(true)} />
       </Group>
 
       <Group title="生活">
-        <Item icon="⚡" label="用电记录" hint={lastMeter ? `电表上次 ${fmtReading(lastMeter.centi_kwh)} · ${fmtIsoZh(lastMeter.read_at)}` : '还没记过'} onClick={() => nav('/power')} />
+        <Item icon="⚡" label="用电记录" hint={lastMeter ? `上次读数${fmtReading(lastMeter.centi_kwh)} · ${fmtIsoZh(lastMeter.read_at)}` : '暂无记录'} onClick={() => nav('/power')} />
         {/* 设置 → 参数（2026-11-09，用户看效果图选「甲 · 单独一页」：以后参数会越来越多，设置页只多这一行）。和里外页面无关，两边一样 */}
-        <Item icon="🎚️" label="参数" hint={prefsChanged ? `改过${prefsChanged}项` : '都是默认'} onClick={() => nav('/params')} />
+        <Item icon="🎚️" label="参数" hint={prefsChanged ? `已修改${prefsChanged}项` : '全部默认'} onClick={() => nav('/params')} />
       </Group>
 
       <Group title="备份与恢复">
@@ -357,13 +357,13 @@ export function Settings() {
         <Item
           icon="🔄"
           label="检查更新"
-          hint={`当前版本 ${__APP_VERSION__}`}
+          hint={`当前版本${__APP_VERSION__}`}
           action={busy === 'upd' ? '检查中…' : '检查'}
           onClick={async () => {
             setBusy('upd')
             const r = await checkForUpdate()
             setBusy('')
-            showToast(r === 'unsupported' ? '此浏览器不支持自动更新' : '已检查，有新版本顶部会提示')
+            showToast(r === 'unsupported' ? '此浏览器不支持自动更新' : '检查完成，有新版本会在顶部提示')
           }}
         />
         <Item
@@ -383,7 +383,7 @@ export function Settings() {
         <Item
           icon="🚪"
           label="退出登录"
-          hint={outboxCount > 0 ? `还有 ${outboxCount} 笔没上传，退出会丢掉` : undefined}
+          hint={outboxCount > 0 ? `有${outboxCount}笔未上传，退出后会丢失` : undefined}
           action="退出"
           danger
           onClick={async () => {
@@ -391,8 +391,8 @@ export function Settings() {
             // 所以还有没传上去的时候必须说清楚，不能只说「云端不受影响」
             const warn =
               outboxCount > 0
-                ? `还有 ${outboxCount} 笔没上传到云端，退出登录会把它们丢掉，无法找回。确定退出？`
-                : '退出登录？本机缓存会清除，云端数据不受影响。'
+                ? `有${outboxCount}笔未上传，退出登录后会丢失且无法恢复。确定退出？`
+                : '确定退出登录？本机缓存会被清除，云端数据不受影响。'
             if (window.confirm(warn)) {
               await signOut()
               nav('/')
@@ -418,30 +418,30 @@ export function Settings() {
               >
                 <AccountIcon name={a.name} size={30} />
                 <span className="flex-1 text-[15px]">{a.name}</span>
-                <span className="text-xs text-muted">{a.kind === 'credit' ? '白条 · ' : ''}改名</span>
+                <span className="text-xs text-muted">{a.kind === 'credit' ? '白条 · ' : ''}重命名</span>
               </button>
             ))}
         </div>
       </Sheet>
 
-      <Sheet open={pwDone} onClose={() => setPwDone(false)} title="密码已修改，还差一步">
+      <Sheet open={pwDone} onClose={() => setPwDone(false)} title="密码已修改，需同步备份">
         <div className="rounded-xl bg-expense-soft text-expense text-[13px] leading-relaxed px-3.5 py-2.5 mb-3">
-          自动备份用的还是旧密码，<b>今晚起会失败</b>，直到你把新密码同步过去。
+          自动备份仍在使用旧密码，<b>今晚起会失败</b>，直至同步新密码。
         </div>
         <ol className="text-sm leading-relaxed list-decimal pl-5 mb-3 space-y-1">
           <li>在电脑上打开「记账」项目文件夹的终端</li>
           <li>
             运行 <code className="bg-bg rounded px-1.5 py-0.5 text-[13px]">npm run backup:password</code>
           </li>
-          <li>把新密码粘进去回车，完成</li>
+          <li>粘贴新密码并按回车</li>
         </ol>
-        <div className="text-xs text-muted mb-3">忘了也没事：第二天会收到GitHub的备份失败邮件，再跑也来得及。</div>
+        <div className="text-xs text-muted mb-3">如未及时同步，次日会收到GitHub的备份失败邮件，届时补做即可。</div>
         <button type="button" className="w-full rounded-2xl bg-brand text-on-brand py-3 font-semibold" onClick={() => setPwDone(false)}>
           我知道了
         </button>
       </Sheet>
 
-      <Sheet open={swipePick !== null} onClose={() => setSwipePick(null)} title={swipePick === 'left' ? '左滑做什么' : '右滑做什么'}>
+      <Sheet open={swipePick !== null} onClose={() => setSwipePick(null)} title={swipePick === 'left' ? '左滑操作' : '右滑操作'}>
         <div className="flex flex-col">
           {swipeOptions(mode).map((a) => {
             const on = swipePick !== null && effectiveSwipe(swipe, mode)[swipePick] === a
@@ -473,7 +473,7 @@ export function Settings() {
           className="w-full rounded-xl bg-bg px-4 py-3 mb-2"
           type="password"
           autoComplete="new-password"
-          placeholder="新密码（至少 6 位）"
+          placeholder="新密码（至少6位）"
           value={pw1}
           onChange={(e) => setPw1(e.target.value)}
         />
@@ -481,14 +481,14 @@ export function Settings() {
           className="w-full rounded-xl bg-bg px-4 py-3 mb-2"
           type="password"
           autoComplete="new-password"
-          placeholder="再输一次"
+          placeholder="确认新密码"
           value={pw2}
           onChange={(e) => setPw2(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && submitPassword()}
         />
         {pwErr ? <div className="text-sm text-expense mb-2">{pwErr}</div> : null}
         <div className="rounded-xl bg-brand-soft text-brand-ink text-[13px] leading-relaxed px-3.5 py-2.5 mb-3">
-          <b>改完要同步给自动备份</b>，改完会提示怎么做。其他设备1小时内要重新登录。
+          <b>修改后需同步至自动备份</b>，完成后会提示步骤。其他设备1小时内需重新登录。
         </div>
         <button type="button" disabled={busy === 'pw'} className="w-full rounded-2xl bg-brand text-on-brand py-3 font-semibold disabled:opacity-40" onClick={submitPassword}>
           {busy === 'pw' ? '提交中…' : '确认修改'}

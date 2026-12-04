@@ -64,9 +64,9 @@ describe('所选月份在历史里的位置', () => {
     const c = open(BOOK, '2026-09', '2026-09-12')
     expect(c.key).toBe('position')
     expect(tiles(c)).toEqual([
-      ['9月到今天', '¥170.00'],
+      ['9月截至今日', '¥170.00'],
       ['同期中位数', '¥175.00'],
-      ['名次', '第 4 / 7'],
+      ['排名', '第 4 / 7'],
     ])
     expect(c.span).toBe('26.3–26.9')
   })
@@ -96,7 +96,7 @@ describe('所选月份在历史里的位置', () => {
     expect(apr.data[29]).toBe(317)
     expect(apr.data[30]).toBeNull()
     expect(grey[5].data[30]).toBe(190)
-    expect(o.legend.data).toEqual(['9月', '往前 6 个月'])
+    expect(o.legend.data).toEqual(['9月', '前6个月'])
   })
 
   it('翻回 2 月看（今天 9/12）：2 月整月 300 和前几个月的整月比——1 月 31 号那 500 不能因为 2 月没有 31 号就丢掉', () => {
@@ -107,7 +107,7 @@ describe('所选月份在历史里的位置', () => {
     expect(tiles(c)).toEqual([
       ['2月整月', '¥300.00'],
       ['同期中位数', '¥350.00'],
-      ['名次', '第 2 / 3'],
+      ['排名', '第 2 / 3'],
     ])
     // 翻回去的月份画整月，末点就是整月合计
     const red = opt(c).series.at(-1)!
@@ -128,7 +128,7 @@ describe('所选月份在历史里的位置', () => {
   it('并列算靠前：9 月到今天 170，有个月同一天也是 170 → 只数比它多的，排第 2（不是第 3）', () => {
     // 变异：名次数「≥」（`v >= now`）→ 第 3，红
     const txs = [spend('2026-06-01', 100), spend('2026-07-01', 170), spend('2026-08-01', 300), spend('2026-09-01', 170)]
-    expect(tiles(open(txs, '2026-09', '2026-09-12'))[2]).toEqual(['名次', '第 2 / 4'])
+    expect(tiles(open(txs, '2026-09', '2026-09-12'))[2]).toEqual(['排名', '第 2 / 4'])
   })
 
   it('这个月才开始记账（往前一个月都没有）→ 一句话，不画图；几个月只记了工资 → 也是一句话', () => {
@@ -138,10 +138,10 @@ describe('所选月份在历史里的位置', () => {
     // 变异：两个 empty 分支的话对调 → 红
     const fresh = open([spend('2026-09-02', 30)], '2026-09', '2026-09-12')
     expect(fresh.option).toBeNull()
-    expect(fresh.empty).toBe('往前还没有记过账的月份，没得比')
+    expect(fresh.empty).toBe('暂无可对比的历史月份')
     const onlyPay = open([earn('2026-07-10', 5000), earn('2026-08-10', 5000), earn('2026-09-10', 5000)], '2026-09', '2026-09-12')
     expect(onlyPay.option).toBeNull()
-    expect(onlyPay.empty).toBe('这几个月没有支出记录')
+    expect(onlyPay.empty).toBe('各月均无支出记录')
   })
 
   it('标题不写「本月」（翻到 2 月看的是 2 月）；底下那行字以句号结尾、不写「近 12」', () => {
@@ -157,7 +157,7 @@ describe('所选月份在历史里的位置', () => {
     // 变异：最多 / 最少写反（reduce 里的 > 和 < 对调）→ 红
     const o = opt(open(BOOK, '2026-09', '2026-09-12'))
     const at12 = o.tooltip.formatter([{ dataIndex: 11 }])
-    expect(at12).toContain('12 号')
+    expect(at12).toContain('12日')
     expect(at12).toMatch(/9月<\/span><span[^>]*>¥170\.00/)
     expect(at12).toMatch(/同期中位数<\/span><span[^>]*>¥175\.00/)
     expect(at12).toMatch(/最多（26\.7）<\/span><span[^>]*>¥400\.00/)

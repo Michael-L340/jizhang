@@ -42,7 +42,7 @@ export function Categories() {
   // 只有「最近用过」标了 virtual——img: 图标本来就住在「我的图」里，定位时不该跳过它
   const pickerGroups = useMemo<IconGroup[]>(
     () => [
-      { name: '最近用过', tab: '♡', icons: recent, virtual: true },
+      { name: '最近使用', tab: '♡', icons: recent, virtual: true },
       { name: '我的图', tab: '🖼️', icons: ART.map((a) => toImgIcon(a.key)) },
       ...ICON_GROUPS,
     ],
@@ -95,7 +95,7 @@ export function Categories() {
   }
 
   async function addChild(parentId: string | null) {
-    const name = window.prompt(parentId ? '新二级分类名' : '新收入分类名')?.trim()
+    const name = window.prompt(parentId ? '二级分类名称' : '收入分类名称')?.trim()
     if (!name) return
     const created = await addCategory(kind, parentId, name)
     if (created && parentId) setOpenId(parentId)
@@ -113,8 +113,8 @@ export function Categories() {
             {showArchived ? '隐藏归档' : '显示归档'}
           </button>
           <HelpTip title="分类">
-            <p>点图标换图标，点名字展开二级。二级没设图标时按名字自动选一个。</p>
-            <p>分类只能归档不能删除。改名和移动会影响已有记录的统计归属。</p>
+            <p>点图标更换图标，点名称展开二级。二级未设图标时按名称自动匹配。</p>
+            <p>分类只能归档不能删除。重命名和移动会影响已有记录的统计归属。</p>
           </HelpTip>
         </div>
       </div>
@@ -151,7 +151,7 @@ export function Categories() {
                   className="w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0"
                   style={{ background: `${categoryColor(p.name, i)}1a` }}
                   onClick={() => setIconFor(p)}
-                  title="换图标"
+                  title="更换图标"
                 >
                   <CatIcon icon={p.icon} size={26} fallback="🏷️" />
                 </button>
@@ -207,10 +207,10 @@ export function Categories() {
                       </div>
                       <div className="flex gap-4 mt-3 text-xs text-brand-ink">
                         <button type="button" onClick={() => rename(p)}>
-                          改名
+                          重命名
                         </button>
                         <button type="button" onClick={() => editNote(p)}>
-                          {p.note ? '改说明' : '加说明'}
+                          {p.note ? '编辑说明' : '添加说明'}
                         </button>
                         <button type="button" className="text-muted" onClick={() => setEditCat(p)}>
                           更多
@@ -242,7 +242,7 @@ export function Categories() {
       >
         {editCat && moving ? (
           <>
-            <div className="text-sm text-muted mb-2">移到哪个大类？</div>
+            <div className="text-sm text-muted mb-2">选择目标大类</div>
             <div className="flex flex-col">
               {categories
                 .filter((r) => !r.parent_id && r.kind === editCat.kind && r.id !== editCat.parent_id && !r.is_archived)
@@ -254,10 +254,10 @@ export function Categories() {
                     className="flex items-center gap-2 py-3 border-b border-line text-left"
                     onClick={async () => {
                       const n = countById.get(editCat.id) ?? 0
-                      if (!window.confirm(`把「${editCat.name}」移到「${r.name}」下？受影响的历史记录 ${n} 笔。`)) return
+                      if (!window.confirm(`移动「${editCat.name}」至「${r.name}」？涉及历史记录${n}笔。`)) return
                       const ok = await updateCategory(editCat.id, { parent_id: r.id })
                       if (ok) {
-                        showToast(`已移到「${r.name}」`)
+                        showToast(`已移至「${r.name}」`)
                         setOpenId(r.id)
                         setEditCat(null)
                         setMoving(false)
@@ -277,21 +277,21 @@ export function Categories() {
         ) : editCat ? (
           <div className="flex flex-col">
             <Action
-              label="改名"
+              label="重命名"
               onClick={async () => {
                 await rename(editCat)
                 setEditCat(null)
               }}
             />
             <Action
-              label={editCat.note ? '改说明' : '加说明'}
+              label={editCat.note ? '编辑说明' : '添加说明'}
               onClick={async () => {
                 await editNote(editCat)
                 setEditCat(null)
               }}
             />
             <Action
-              label="换图标"
+              label="更换图标"
               onClick={() => {
                 setIconFor(editCat)
                 setEditCat(null)
@@ -312,7 +312,7 @@ export function Categories() {
                   在同一个页面出现两个数字。这里改成和列表一致，并把差额说清楚。 */}
               共{countOf(editCat)}笔
               {!editCat.parent_id && countOf(editCat) !== (countById.get(editCat.id) ?? 0)
-                ? `，其中${countById.get(editCat.id) ?? 0}笔没选二级`
+                ? `，其中${countById.get(editCat.id) ?? 0}笔未选二级`
                 : ''}
             </div>
           </div>
@@ -320,7 +320,7 @@ export function Categories() {
       </Sheet>
 
       {/* 换图标 */}
-      <Sheet open={Boolean(iconFor)} onClose={() => setIconFor(null)} title={iconFor ? `${iconFor.name} 的图标` : ''}>
+      <Sheet open={Boolean(iconFor)} onClose={() => setIconFor(null)} title={iconFor ? `${iconFor.name}的图标` : ''}>
         {iconFor?.parent_id ? (
           <button
             type="button"
@@ -330,7 +330,7 @@ export function Categories() {
               setIconFor(null)
             }}
           >
-            按名字自动选（现在是 {guessIcon(iconFor.name) ?? '跟随大类'}）
+            按名称自动匹配（当前：{guessIcon(iconFor.name) ?? '跟随大类'}）
           </button>
         ) : null}
         <IconPicker key={iconFor?.id ?? ''} value={iconFor?.icon} groups={pickerGroups} onPick={pickIcon} />

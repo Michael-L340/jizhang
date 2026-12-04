@@ -15,7 +15,7 @@ import { esc } from './html'
 import { rangeSpan } from './span'
 import type { MoreChart, MoreInput } from './types'
 
-export const PLACES_TITLE = '备注里常写的'
+export const PLACES_TITLE = '备注高频词'
 /** 取前几个词 */
 export const TOP_WORDS = 10
 /** 一个词至少几个字（「饭」「面」这种单字太泛） */
@@ -85,9 +85,9 @@ export function places(inp: MoreInput): MoreChart {
     key: 'places',
     title: PLACES_TITLE,
     span: rangeSpan(inp.start, inp.end, inp.today),
-    note: `这段时间支出的备注按汉字、字母、数字拆成词，两个字以上的词，出现在几笔支出里就算几次（一笔里重复只算一次，英文不分大小写、不分全角半角，纯数字不算），取前 ${TOP_WORDS} 个；提示框里是这几笔的支出合计。`,
+    note: `所选时段支出备注按汉字、字母、数字拆分成词，取两个字以上的词，按出现的笔数计次（同一笔内重复只计一次，英文不分大小写和全半角，纯数字不计），取前${TOP_WORDS}个；提示框中为这些笔的支出合计。`,
   }
-  if (!all.length) return { ...base, option: null, empty: '备注写得少，还统计不出来' }
+  if (!all.length) return { ...base, option: null, empty: '备注过少，暂无法统计' }
 
   const rows = all.slice(0, TOP_WORDS)
   return {

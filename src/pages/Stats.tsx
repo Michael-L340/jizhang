@@ -242,7 +242,7 @@ export function Stats() {
     // 画成 0 的那天退款多出来的那截（分）：提示框里单独一行灰字，不然只看到「无支出」，以为是 0
     const minusOf = (p: { dataIndex: number; seriesName: string }) =>
       (lineMode === 'total' ? plotTotal : plotCats[trendByCat.findIndex((c) => c.name === p.seriesName)])?.minus[p.dataIndex] ?? 0
-    const overWord = trendKind === 'expense' ? '退款比花的多' : '抵掉的比收的多'
+    const overWord = trendKind === 'expense' ? '退款超出支出' : '抵消超出收入'
     const minusNotes = (ps: { dataIndex: number; seriesName: string }[]) =>
       ps
         .filter((p) => minusOf(p) > 0)
@@ -450,7 +450,7 @@ export function Stats() {
         legend: { show: false },
         series: [
           {
-            name: '总余额',
+            name: '总资产',
             type: 'line',
             smooth: true,
             ...endDot(keys.length, CHART.gap),
@@ -520,7 +520,7 @@ export function Stats() {
                 ‹ 返回
               </button>
             ) : (
-              <HelpTip title="五大类的含义">
+              <HelpTip title="支出大类说明">
                 <div className="flex flex-col gap-3">
                   {roots.map((c, i) => (
                     <div key={c.id} className="flex gap-3">
@@ -543,7 +543,7 @@ export function Stats() {
 
         {pieRows.length === 0 ? (
           <div className="text-sm text-muted py-12 text-center">
-            {ym === monthOf(today()) ? '本月' : fmtMonthZh(ym)}没有数据
+            {ym === monthOf(today()) ? '本月' : fmtMonthZh(ym)}无数据
             {/* 月初只交了房租、又开着「不看大额」：写出来，别让人以为没记账 */}
             {pieCut.count ? <div className="text-[11px] mt-1">不含 {pieCut.count} 笔大额</div> : null}
           </div>
@@ -666,7 +666,7 @@ export function Stats() {
         </div>
 
         {lineMode !== 'total' && trendByCat.length === 0 ? (
-          <div className="text-sm text-muted py-12 text-center">这段时间没有{trendKind === 'expense' ? '支出' : '收入'}</div>
+          <div className="text-sm text-muted py-12 text-center">所选时段无{trendKind === 'expense' ? '支出' : '收入'}</div>
         ) : (
           <Suspense fallback={<div style={{ height: 230 }} />}>
             <Chart option={trendOption} height={230} onAxisClick={gotoLedger} />
@@ -686,7 +686,7 @@ export function Stats() {
         />
         <TrendFilterRow
           label="封顶"
-          sub="超过的画成小尖"
+          sub="超出部分画成尖峰"
           on={tf.cap}
           yuan={tf.capYuan}
           onToggle={(on) => setTf({ ...tf, cap: on })}

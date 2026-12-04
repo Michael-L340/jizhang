@@ -39,14 +39,14 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
     min: 1,
     max: 90,
     presets: [
-      [7, '7 天'],
-      [14, '14 天'],
-      [30, '30 天'],
+      [7, '7天'],
+      [14, '14天'],
+      [30, '30天'],
     ],
     pre: '近',
     unit: '天',
-    name: '日均看近几天',
-    sub: '首页那一行、「今天」卡、日用量图的虚线、本月预计',
+    name: '日均统计天数',
+    sub: '用于首页、「今天」卡、日用量均线和本月预计',
   },
   {
     key: 'power.hourDays',
@@ -55,14 +55,14 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
     min: 1,
     max: 365,
     presets: [
-      [7, '7 天'],
-      [30, '30 天'],
-      [90, '90 天'],
+      [7, '7天'],
+      [30, '30天'],
+      [90, '90天'],
     ],
     pre: '最近',
     unit: '天',
     name: '一天里几点最费电',
-    sub: '看最近多少天的读数',
+    sub: '统计近几天的读数',
   },
   {
     key: 'power.weekdayWeeks',
@@ -78,7 +78,7 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
     pre: '最近',
     unit: '周',
     name: '一周里哪天最费电',
-    sub: '看最近多久的读数',
+    sub: '统计时长',
   },
   {
     key: 'power.usageDays',
@@ -88,14 +88,14 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
     min: 7,
     max: 90,
     presets: [
-      [14, '14 天'],
-      [30, '30 天'],
-      [60, '60 天'],
+      [14, '14天'],
+      [30, '30天'],
+      [60, '60天'],
     ],
-    pre: '画',
+    pre: '显示',
     unit: '天',
     name: '每天用了多少度 · 按日',
-    sub: '画几天的柱子',
+    sub: '显示天数',
   },
   {
     key: 'power.usageSegs',
@@ -104,14 +104,14 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
     min: 3,
     max: 36,
     presets: [
-      [6, '6 段'],
-      [12, '12 段'],
-      [24, '24 段'],
+      [6, '6段'],
+      [12, '12段'],
+      [24, '24段'],
     ],
     pre: '最近',
     unit: '段',
     name: '每天用了多少度 · 按周按月',
-    sub: '按周看几周、按月看几个月',
+    sub: '按周、按月显示的段数',
   },
 ]
 
@@ -155,7 +155,7 @@ export function presetLabel(spec: NumPrefSpec, v: number): string | null {
 
 /** 一个值怎么念：常用值用胶囊上的字（「半年」），别的写「20 周」 */
 export function valueLabel(spec: NumPrefSpec, v: number): string {
-  return presetLabel(spec, v) ?? `${v} ${spec.unit}`
+  return presetLabel(spec, v) ?? `${v}${spec.unit}`
 }
 
 /** 电价：没这一行 = undefined（还没决定）；'' 或解析不了 = null（没填，只显示度数）；否则元/度 */

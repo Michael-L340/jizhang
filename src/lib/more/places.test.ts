@@ -62,7 +62,7 @@ describe('备注里常写的：打开看到什么', () => {
     const c = places(inputOf(BOOK))
     expect(c.key).toBe('places')
     // 切出来的词不全是地方（拿铁、便当），标题照实说（审阅 #15）。变异：标题改回「最常去的地方」→ 红
-    expect(c.title).toBe('备注里常写的')
+    expect(c.title).toBe('备注高频词')
     expect(c.span).toBe('26.9')
     expect(bars(c)).toEqual([
       ['星巴克', 3],
@@ -140,7 +140,7 @@ describe('备注里常写的：打开看到什么', () => {
     // 变异：删掉 empty 分支 → 画出一张没有条的图，红
     const c = places(inputOf([tx('2026-09-01', 10, null), tx('2026-09-02', 10, ''), tx('2026-09-03', 10, '2 份 饭')]))
     expect(c.option).toBeNull()
-    expect(c.empty).toBe('备注写得少，还统计不出来')
+    expect(c.empty).toBe('备注过少，暂无法统计')
     expect(c.span).toBe('26.9')
     expect(c.note.endsWith('。')).toBe(true)
     expect(pointMode(places(inputOf(BOOK)))).toBeNull()

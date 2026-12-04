@@ -56,20 +56,20 @@ export function saving(inp: MoreInput): MoreChart {
   const rows = savingRows(inp)
   const base = {
     key: 'saving',
-    title: '储蓄率 12 个月',
+    title: '月度储蓄率',
     // 不看时间段按钮：永远是到所选月份为止的 12 个月，所以标题旁写清楚是哪 12 个月
     span: monthSpan(rows[0].ym, inp.ym),
-    note: '储蓄率 =（收入 − 支出）÷ 收入；没收入的月份算不出，线断开。12 个月平均按钱算：总结余 ÷ 总收入。转账、还白条、校准不算。',
+    note: '储蓄率 =（收入 − 支出）÷ 收入；无收入的月份不计算、不连线。12个月平均 = 总结余 ÷ 总收入。转账、还白条、校准不计。',
   }
   if (rows.every((r) => r.rate === null)) {
-    return { ...base, option: null, empty: `这 ${SAVING_MONTHS} 个月没有收入记录，算不出储蓄率` }
+    return { ...base, option: null, empty: `所选${SAVING_MONTHS}个月无收入记录，无法计算储蓄率` }
   }
 
   const cur = rows[rows.length - 1]
   const all = overallRate(rows)
   const tiles: MoreTile[] = [
     { label: `${+cur.ym.slice(5)}月储蓄率`, value: cur.rate === null ? '—' : pct(cur.rate) },
-    { label: `${SAVING_MONTHS} 个月平均`, value: all === null ? '—' : pct(all) },
+    { label: `${SAVING_MONTHS}个月平均`, value: all === null ? '—' : pct(all) },
   ]
 
   const keys = rows.map((r) => r.ym)
@@ -104,7 +104,7 @@ export function saving(inp: MoreInput): MoreChart {
           return (
             [
               head,
-              line('储蓄率', r.rate === null ? '没有收入，算不出' : pct(r.rate)),
+              line('储蓄率', r.rate === null ? '无收入' : pct(r.rate)),
               line('收入', `¥${fmtYuan(r.income)}`),
               line('支出', `¥${fmtYuan(r.expense)}`),
               line('结余', `${r.income - r.expense < 0 ? '-' : ''}¥${fmtYuan(Math.abs(r.income - r.expense))}`),

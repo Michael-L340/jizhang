@@ -84,7 +84,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     addBubble({ who: 'me', text: msg, blocks: [] })
     // 明确断网：马上说，不发请求、不转圈
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      addBubble({ who: 'bot', text: '没网，助手用不了。', blocks: [{ kind: 'fallback' }] })
+      addBubble({ who: 'bot', text: '未联网，助手暂不可用。', blocks: [{ kind: 'fallback' }] })
       return
     }
     const gen = useAssistant.getState().gen
@@ -100,7 +100,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
       if (!alive()) return
       const intent = parseIntent(r.content, td)
       if (!intent) {
-        patchBubble(bid, { waiting: false, text: '没听明白，换个说法再说一次？' })
+        patchBubble(bid, { waiting: false, text: '未能理解，请换个说法。' })
         return
       }
       pushTurns(user, { role: 'assistant', content: r.content })
@@ -154,7 +154,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     } catch (e) {
       if (useAssistant.getState().gen !== gen) return
       const k = e instanceof AssistantError ? e.kind : 'upstream'
-      const say = ctl.signal.aborted && k === 'network' ? '停了。' : k === 'timeout' ? '网太慢，没等到回答。' : k === 'network' ? '连不上。' : k === 'auth' ? '登录过期了，重新登录后再试。' : k === 'busy' ? '助手暂时用不了，稍后再试。' : '出了点问题，再试一次。'
+      const say = ctl.signal.aborted && k === 'network' ? '已停止。' : k === 'timeout' ? '响应超时。' : k === 'network' ? '连接失败。' : k === 'auth' ? '登录已过期，请重新登录。' : k === 'busy' ? '助手暂不可用，请稍后重试。' : '出错了，请重试。'
       patchBubble(bid, { waiting: false, text: say, blocks: k === 'timeout' || k === 'network' ? [{ kind: 'fallback' }] : [] })
     } finally {
       if (ctlRef.current === ctl) ctlRef.current = null
@@ -212,7 +212,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
         <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 flex flex-col gap-2.5">
           {bubbles.length === 0 ? (
             <div className="text-sm text-muted leading-relaxed">
-              说一句话记账，或者问问账本。
+              一句话记账，或查询账本。
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {STARTERS.map((s) => (
                   <button key={s} type="button" className="chip" style={{ padding: '6px 11px', fontSize: 13 }} onClick={() => void send(s)}>
@@ -232,9 +232,9 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
                 {b.text ? <div className="whitespace-pre-wrap break-words">{b.text}</div> : null}
                 {b.waiting ? (
                   <div className="text-xs text-muted mt-1 flex items-center gap-2">
-                    正在想…
+                    思考中…
                     <button type="button" className="underline" onClick={() => ctlRef.current?.abort()}>
-                      停
+                      停止
                     </button>
                   </div>
                 ) : null}
@@ -359,7 +359,7 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
   const accName = (id: string | null) => (id ? ctx.accounts.find((a) => a.id === id)?.name ?? '？' : '未指定账户')
   const byId = catMapOf(ctx.cats)
   const path = d.parentId ? catPathOf({ category_id: d.childId ?? d.parentId }, byId) : null
-  const title = d.kind === 'transfer' ? '转账' : path ? (path.child ? `${path.parent.name} · ${path.child.name}` : `${path.parent.name}${d.noChild ? '（不细分）' : ''}`) : '选一下分类'
+  const title = d.kind === 'transfer' ? '转账' : path ? (path.child ? `${path.parent.name} · ${path.child.name}` : `${path.parent.name}${d.noChild ? '（不细分）' : ''}`) : '请选择分类'
   const sub = d.kind === 'transfer' ? `${accName(d.accountId)} → ${d.toAccountId ? accName(d.toAccountId) : '？'}` : `${accName(d.accountId)}${d.installments > 1 ? ` · 分${d.installments}期` : ''}`
   const amt = d.amount === null ? '—' : d.kind === 'transfer' ? fmtYuan(d.amount) : `${d.kind === 'expense' ? '-' : '+'}${fmtYuan(d.amount)}`
   const color = d.kind === 'transfer' ? 'text-transfer' : d.kind === 'expense' ? 'text-expense' : 'text-income'
@@ -395,7 +395,7 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
       </button>
       {pickChild ? (
         <div className="px-3 pb-2.5">
-          <div className="text-xs text-muted mb-1.5">{path?.parent.name}记到哪个二级？</div>
+          <div className="text-xs text-muted mb-1.5">选择{path?.parent.name}的二级分类</div>
           <div className="flex flex-wrap gap-1.5">
             {childrenOf(ctx.cats, d.parentId!).map((c) => (
               <button key={c.id} type="button" className="chip" style={{ padding: '6px 11px', fontSize: 13 }} onClick={() => set({ childId: c.id })}>
@@ -422,9 +422,9 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
                 setNewName('')
               }}
             >
-              <input className="flex-1 min-w-0 rounded-lg border border-line px-2.5 py-1.5" maxLength={12} placeholder="新的二级分类名" aria-label="新的二级分类名" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <input className="flex-1 min-w-0 rounded-lg border border-line px-2.5 py-1.5" maxLength={12} placeholder="二级分类名称" aria-label="二级分类名称" value={newName} onChange={(e) => setNewName(e.target.value)} />
               <button type="submit" className="rounded-full bg-ink text-white text-xs px-3">
-                加上
+                添加
               </button>
             </form>
           ) : null}
@@ -501,7 +501,7 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
           ) : null}
         </span>,
       )}
-      {d.offset ? <div className="text-[11px] text-muted pb-2">{d.kind === 'income' ? '退款：从支出分类里扣' : '垫付：从收入分类里扣'}</div> : null}
+      {d.offset ? <div className="text-[11px] text-muted pb-2">{d.kind === 'income' ? '退款：冲减支出分类' : '垫付：冲减收入分类'}</div> : null}
       {row(
         '金额',
         <input
@@ -520,7 +520,7 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
           {row(
             '一级',
             <select className="rounded-lg border border-line px-2 py-1 bg-card" value={d.parentId ?? ''} onChange={(e) => set({ parentId: e.target.value || null, childId: null, noChild: false, needChild: Boolean(e.target.value && childrenOf(ctx.cats, e.target.value).length) })}>
-              <option value="">选一级</option>
+              <option value="">选择一级</option>
               {roots.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
@@ -561,11 +561,11 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
       ) : (
         <>
           <div className="py-2 border-t border-line">
-            <div className="text-sm text-muted mb-1.5">从哪个账户转出</div>
+            <div className="text-sm text-muted mb-1.5">转出账户</div>
             {accChips(d.accountId, (id) => set({ accountId: id, toAccountId: d.toAccountId === id ? null : d.toAccountId }))}
           </div>
           <div className="py-2 border-t border-line">
-            <div className="text-sm text-muted mb-1.5">转到哪个账户</div>
+            <div className="text-sm text-muted mb-1.5">转入账户</div>
             {accChips(d.toAccountId, (id) => set({ toAccountId: id }), d.accountId)}
           </div>
         </>
@@ -613,7 +613,7 @@ function MeterCard({ m, readings, onSave }: { m: MeterDraft; readings: MeterRead
           <span className="block truncate text-[15px]">电表读数</span>
           <span className="block truncate text-xs text-muted num">
             {when}
-            {p && !p.lower ? ` · 隔了${fmtDuration(p.hours)}` : ''}
+            {p && !p.lower ? ` · 间隔${fmtDuration(p.hours)}` : ''}
           </span>
         </span>
         <span className="text-right shrink-0">
@@ -726,7 +726,7 @@ function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
         <span className="text-xs text-muted">{f.count}笔</span>
       </div>
       <div className="text-[11px] text-muted num">
-        比上一段{diff >= 0 ? '多' : '少'}<span className={good ? 'text-income' : 'text-expense'}>{fmtYuan(Math.abs(diff))}</span>
+        较上期{diff >= 0 ? '多' : '少'}<span className={good ? 'text-income' : 'text-expense'}>{fmtYuan(Math.abs(diff))}</span>
         {q.kind === 'expense' ? ` · 日均 ${fmtYuan(f.dailyAvg)}` : ''}
       </div>
       {f.parts.length > 1 ? (
@@ -748,7 +748,7 @@ function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
       ) : null}
       {series ? (
         <div className="mt-2 pt-2 border-t border-line">
-          <div className="flex items-end gap-px h-16" role="img" aria-label="每天的金额">
+          <div className="flex items-end gap-px h-16" role="img" aria-label="每日金额">
             {series.map((x) => (
               <div key={x.date} className={`flex-1 rounded-t-sm ${q.kind === 'income' ? 'bg-income' : 'bg-expense'}`} style={{ height: `${Math.max(0, (x.total / max) * 100)}%`, opacity: x.total > 0 ? 0.8 : 0 }} />
             ))}
@@ -760,7 +760,7 @@ function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
         </div>
       ) : null}
       <button type="button" className="mt-2 w-full flex items-center justify-between rounded-lg bg-brand-soft px-3 py-2 text-xs text-brand-ink" onClick={() => p.go(ledgerLinkOf(q))}>
-        <span>看流水</span>
+        <span>查看流水</span>
         <span>›</span>
       </button>
     </div>
@@ -779,8 +779,8 @@ function OneoffCard(p: BlockProps & { from: string; to: string }) {
         <span className="num text-[22px] font-semibold text-expense">{fmtYuan(total)}</span>
         <span className="text-xs text-muted">{items.length}笔</span>
       </div>
-      {items.length ? <TxLinks txs={items.slice(0, 12)} cats={p.cats} go={p.go} /> : <div className="text-xs text-muted mt-1">这段时间没有一次性开支</div>}
-      {items.length > 12 ? <div className="text-[11px] text-muted mt-1">只列了最大的12笔</div> : null}
+      {items.length ? <TxLinks txs={items.slice(0, 12)} cats={p.cats} go={p.go} /> : <div className="text-xs text-muted mt-1">此时段无一次性开支</div>}
+      {items.length > 12 ? <div className="text-[11px] text-muted mt-1">仅列出金额最大的12笔</div> : null}
     </div>
   )
 }

@@ -84,24 +84,24 @@ export function makeDraft(input: DraftInput, ctx: DraftCtx, key: string, txId: s
 
 /** 能不能存；不能就说为什么（显示在卡片上，「记上」灰着） */
 export function draftProblem(d: Draft, ctx: Pick<DraftCtx, 'accounts' | 'cats' | 'todayYmd'>): string | null {
-  if (d.amount === null || d.amount <= 0) return '金额不对，点开改一下'
+  if (d.amount === null || d.amount <= 0) return '金额有误，请修改'
   if (d.date > ctx.todayYmd) return '日期不能晚于今天'
   if (d.kind === 'transfer') {
-    if (!d.accountId || !d.toAccountId) return '选一下从哪转到哪'
-    if (d.accountId === d.toAccountId) return '转出和转入不能是同一个账户'
+    if (!d.accountId || !d.toAccountId) return '请选择转出、转入账户'
+    if (d.accountId === d.toAccountId) return '转出和转入账户不能相同'
     return null
   }
-  if (!d.parentId) return '选一下分类'
+  if (!d.parentId) return '请选择分类'
   const side = catSideOf(d)
   const parent = ctx.cats.find((c) => c.id === d.parentId)
-  if (!parent || parent.kind !== side || parent.is_archived) return '选一下分类'
+  if (!parent || parent.kind !== side || parent.is_archived) return '请选择分类'
   if (d.childId) {
     const child = ctx.cats.find((c) => c.id === d.childId)
-    if (!child || child.parent_id !== d.parentId || child.is_archived) return '选一下分类'
-  } else if (d.needChild && !d.noChild && childrenOf(ctx.cats, d.parentId).length) return '选一下二级分类'
+    if (!child || child.parent_id !== d.parentId || child.is_archived) return '请选择分类'
+  } else if (d.needChild && !d.noChild && childrenOf(ctx.cats, d.parentId).length) return '请选择二级分类'
   if (d.installments > 1) {
-    if (d.kind !== 'expense' || d.offset || !isCredit(ctx.accounts, d.accountId)) return '只有白条上的支出能分期'
-    if (d.installments > 60 || d.installments > d.amount) return '期数不对'
+    if (d.kind !== 'expense' || d.offset || !isCredit(ctx.accounts, d.accountId)) return '仅白条支出可分期'
+    if (d.installments > 60 || d.installments > d.amount) return '期数有误'
   }
   return null
 }

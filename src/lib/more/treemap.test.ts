@@ -200,7 +200,7 @@ describe('支出版图（矩形树图）', () => {
     expect(html).toContain('日常餐饮 · 午餐')
     expect(html).toContain('¥30.00')
     // 30 / 4365 = 0.69%
-    expect(html).toMatch(/占这段时间支出<\/span><span[^>]*>0\.7%/)
+    expect(html).toMatch(/占所选时段支出<\/span><span[^>]*>0\.7%/)
     expect(html).toMatch(/占日常餐饮<\/span><span[^>]*>50\.0%/)
     // 大类没有「占大类」那一行
     expect(opt(c).tooltip.formatter({ data: { id: 'p:life' } })).not.toContain('占经常')

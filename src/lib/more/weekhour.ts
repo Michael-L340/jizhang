@@ -92,13 +92,13 @@ export function weekhour(input: MoreInput): MoreChart {
   const g = weekHourGrid(input.txs, input.start, input.end)
   const base = {
     key: 'weekhour',
-    title: '什么时候最爱花钱',
+    title: '消费时段分布',
     span: rangeSpan(input.start, input.end, input.today),
-    note: '只算当天记的支出（补记的看不出几点花的），按北京时间：早 6–10 点、中 11–14 点、晚 17–21 点，其余钟点算夜。',
+    note: '仅统计当天录入的支出（补记的无法判断时间），按北京时间：早6–10点、中11–14点、晚17–21点，其余时段为夜。',
     height: 240,
   }
   const hasAny = g.count.some((row) => row.some((n) => n > 0))
-  if (!hasAny) return { ...base, option: null, empty: '这段时间没有当天记的支出' }
+  if (!hasAny) return { ...base, option: null, empty: '所选时段无当天录入的支出' }
 
   // 格子值用「元」喂给 visualMap（刻度和提示都按元读），精确的分留在闭包里给提示框用
   const data: [number, number, number][] = []
@@ -127,7 +127,7 @@ export function weekhour(input: MoreInput): MoreChart {
           const [w, s] = p.value
           const n = g.count[w][s]
           const head = `周${WEEKDAYS[w]} ${SLOTS[s].name}（${SLOTS[s].hours}）`
-          return n ? `${head}<br/>¥${fmtYuan(g.cents[w][s])} · ${n} 笔` : `${head}<br/>没花钱`
+          return n ? `${head}<br/>¥${fmtYuan(g.cents[w][s])} · ${n} 笔` : `${head}<br/>无支出`
         },
       },
       grid: { left: 4, right: 8, top: 6, bottom: 44, containLabel: true },

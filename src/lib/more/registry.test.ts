@@ -216,7 +216,7 @@ describe('一张图算崩了', () => {
     const broken = { ...sampleInput(), cats: null } as unknown as MoreInput
     const c = buildSafely('sankey', broken, CTX)
     expect(c.key).toBe('sankey')
-    expect(c.title).toBe('钱的流向')
+    expect(c.title).toBe('资金流向')
     expect(c.option).toBeNull()
     expect(c.empty).toMatch(/出错/)
     const fine = buildSafely('race', sampleInput(), CTX)
@@ -368,10 +368,10 @@ describe('标题旁的区间：顶上两个控件各管哪几张图', () => {
 
   it('时间段按钮旁那句话：默认三张里只有「钱的流向」跟着它；一张都没有就不显示；多了只写第一张和张数', () => {
     // 变异：rangeHint 不看 scope（列出全部打开的图）→ 红
-    expect(rangeHint(DEFAULT_SHOWN)).toBe('「钱的流向」按这段时间算')
+    expect(rangeHint(DEFAULT_SHOWN)).toBe('「资金流向」按所选时段统计')
     expect(rangeHint(['calendar', 'race'])).toBeNull()
-    expect(rangeHint(['sankey', 'histogram'])).toBe('「钱的流向」「单笔多大」按这段时间算')
-    expect(rangeHint(MORE_KEYS)).toBe('「钱的流向」等 10 张图按这段时间算')
+    expect(rangeHint(['sankey', 'histogram'])).toBe('「资金流向」「单笔金额分布」按所选时段统计')
+    expect(rangeHint(MORE_KEYS)).toBe('「资金流向」等10张图按所选时段统计')
   })
 })
 

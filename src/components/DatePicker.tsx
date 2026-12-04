@@ -76,7 +76,7 @@ export function DatePicker({ open, value, onPick, onClose, max }: Props) {
           className={`num text-base font-bold min-w-[120px] text-center px-2 py-1 rounded-lg active:bg-bg ${level === 'year' ? '' : 'flex items-center justify-center gap-1'}`}
           onClick={up}
           disabled={level === 'year'}
-          aria-label={level === 'day' ? '选月份' : level === 'month' ? '选年份' : undefined}
+          aria-label={level === 'day' ? '选择月份' : level === 'month' ? '选择年份' : undefined}
         >
           {title}
           {/* 小箭头只是提示「能点」，年那层已经到顶，不显示 */}
@@ -212,7 +212,7 @@ function Arrow({ dir, disabled, onClick }: { dir: 'left' | 'right'; disabled?: b
       disabled={disabled}
       onClick={onClick}
       className={`w-9 h-9 flex items-center justify-center rounded-full ${disabled ? 'text-line' : 'text-muted active:bg-bg'}`}
-      aria-label={dir === 'left' ? '往前' : '往后'}
+      aria-label={dir === 'left' ? '上一页' : '下一页'}
     >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
         <path d={dir === 'left' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} />

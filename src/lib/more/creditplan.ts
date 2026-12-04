@@ -30,7 +30,7 @@ export const PLAN_MONTHS = 12
 
 const KEY = 'creditplan'
 const TITLE = '白条未来负担'
-const NOTE = '往后 12 个月每月各家白条还要还多少：分期按期摊，提前还过的扣掉，逾期没还的算进本期，先用后付没结清的算这个月。这个月已经没有要还的就从下个月起。'
+const NOTE = '未来12个月各平台白条每月应还：分期按期分摊，已提前还款的扣除，逾期未还的计入本期，先用后付未结清的计入本月。本月已无待还则从下月起。'
 
 /** 同统计页堆叠柱：整根柱子从下往上长完用多久 */
 const GROW_MS = 620
@@ -104,9 +104,9 @@ export function creditPlanChart(inp: MoreInput, opts: CreditPlanOpts = {}): More
   const { credits } = splitAccounts(inp.accounts)
   const P = creditPlan(inp.txs, credits, inp.today)
   const base = { key: KEY, title: TITLE, span: monthSpan(P.months[0], P.months[P.months.length - 1]), note: NOTE }
-  if (!credits.length) return { ...base, option: null, empty: '还没有白条账户' }
+  if (!credits.length) return { ...base, option: null, empty: '暂无白条账户' }
   const sum = P.total.reduce((s, v) => s + v, 0)
-  if (sum === 0) return { ...base, option: null, empty: '往后 12 个月白条没有要还的' }
+  if (sum === 0) return { ...base, option: null, empty: '未来12个月白条无待还' }
 
   // 颜色按整张白条表发，再筛掉 12 个月里一分不欠的那几家
   const colors = accountColors(credits, opts.colorOf, CHART.brandInk)
@@ -117,12 +117,12 @@ export function creditPlanChart(inp: MoreInput, opts: CreditPlanOpts = {}): More
     if (v > P.total[top]) top = i
   })
   const tiles: MoreTile[] = [
-    { label: `未来 ${PLAN_MONTHS} 个月合计`, value: yuan(sum) },
+    { label: `未来${PLAN_MONTHS}个月合计`, value: yuan(sum) },
     // 月份放标签里、值只放金额：「10月 ¥12,345.00」塞在一格里，手机上被截成「10月 ¥12,3…」。
     // 12 个月里月份数字不会重复，写「10月」不用带年份
-    { label: `最重：${+P.months[top].slice(5)}月`, value: yuan(P.total[top]) },
+    { label: `最高：${+P.months[top].slice(5)}月`, value: yuan(P.total[top]) },
   ]
-  if (P.beyond > 0) tiles.push({ label: `${PLAN_MONTHS} 个月以后`, value: yuan(P.beyond) })
+  if (P.beyond > 0) tiles.push({ label: `${PLAN_MONTHS}个月后`, value: yuan(P.beyond) })
 
   const names = rows.map((r) => r.account.name)
   const chartW = opts.chartWidth ?? PLAN_CHART_W
@@ -152,7 +152,7 @@ export function creditPlanChart(inp: MoreInput, opts: CreditPlanOpts = {}): More
           const i = ps[0].dataIndex
           // 账户名是用户自己起的，拼进 HTML 前转义（lib/more/html.ts）
           const lines = ps.filter((p) => p.value > 0).map((p) => `${p.marker}${esc(p.seriesName)}<span style="${RIGHT}">${yuan(p.value)}</span>`)
-          if (!lines.length) return `${fmtMonthZh(P.months[i])}<br/>没有要还的`
+          if (!lines.length) return `${fmtMonthZh(P.months[i])}<br/>无待还`
           const all = `<span style="opacity:.75">合计</span><span style="${RIGHT}">${yuan(P.total[i])}</span>`
           return [fmtMonthZh(P.months[i]), ...lines, all].join('<br/>')
         },

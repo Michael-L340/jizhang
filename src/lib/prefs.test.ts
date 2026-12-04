@@ -65,7 +65,7 @@ describe('名字怎么念', () => {
   it('常用值用胶囊上的字，别的写「数 + 单位」', () => {
     const wk = numSpec('power.weekdayWeeks')
     expect(valueLabel(wk, 26)).toBe('半年')
-    expect(valueLabel(wk, 20)).toBe('20 周')
+    expect(valueLabel(wk, 20)).toBe('20周')
     expect(presetLabel(wk, 20)).toBeNull()
   })
 })

@@ -77,7 +77,7 @@ describe('白条未来负担：打开看到什么，时间往前走', () => {
     expect(v.by['花呗']).toEqual([10000, ...z(11)])
     // 拼多多一分不欠：不占图例
     expect(v.o!.legend.data).toEqual(['京东白条', '花呗'])
-    expect(v.tiles).toEqual({ '未来 12 个月合计': '¥700.00', '最重：10月': '¥500.00' })
+    expect(v.tiles).toEqual({ '未来12个月合计': '¥700.00', '最高：10月': '¥500.00' })
   })
 
   it('10/25 还京东 600、10/26 再看：京东三期全被顶掉（11/17 那期是提前还的），只剩花呗 10/1 逾期的 100 滚进 11/1', () => {
@@ -86,7 +86,7 @@ describe('白条未来负担：打开看到什么，时间往前走', () => {
     expect(v.ch.span).toBe('26.11–27.10')
     expect(v.o!.legend.data).toEqual(['花呗'])
     expect(v.by['花呗']).toEqual([10000, ...z(11)])
-    expect(v.tiles).toEqual({ '未来 12 个月合计': '¥100.00', '最重：11月': '¥100.00' })
+    expect(v.tiles).toEqual({ '未来12个月合计': '¥100.00', '最高：11月': '¥100.00' })
   })
 
   it('拼多多 8/15 下的单一直没结清，9/20 看：它是「现在就欠着」，算 9 月，于是从 9 月起', () => {
@@ -96,7 +96,7 @@ describe('白条未来负担：打开看到什么，时间往前走', () => {
     expect(v.ch.span).toBe('26.9–27.8')
     expect(v.by['拼多多']).toEqual([8000, ...z(11)])
     expect(v.by['京东白条']).toEqual([0, 40000, 20000, ...z(9)])
-    expect(v.tiles['12 个月以后']).toBeUndefined()
+    expect(v.tiles['12个月后']).toBeUndefined()
   })
 
   it('勾选结清优先于往前顶：9/19 还 100 指名结清当天那单 → 9/1 那单的 300 一分没少，整笔在 10 月', () => {
@@ -123,7 +123,7 @@ describe('白条未来负担：打开看到什么，时间往前走', () => {
     expect(v.ch.span).toBe('26.9–27.8')
     expect(v.by['京东白条']).toEqual(Array.from({ length: 12 }, () => 10000))
     // 12 个月一样重：取最早那个月。变异：比较写成 `>=`（一样重取最晚）→ 「8月」，红
-    expect(v.tiles).toEqual({ '未来 12 个月合计': '¥1,200.00', '最重：9月': '¥100.00', '12 个月以后': '¥1,200.00' })
+    expect(v.tiles).toEqual({ '未来12个月合计': '¥1,200.00', '最高：9月': '¥100.00', '12个月后': '¥1,200.00' })
   })
 })
 
@@ -132,7 +132,7 @@ describe('什么时候不画', () => {
     // 变异：去掉 credits.length 判断 → 落到「没有要还的」那句，红
     const ch = creditPlanChart({ ...input([buy('2026-09-02', 100, 'boc')], '2026-09-20'), accounts: [boc] })
     expect(ch.option).toBeNull()
-    expect(ch.empty).toBe('还没有白条账户')
+    expect(ch.empty).toBe('暂无白条账户')
     expect(ch.span).toBeTruthy()
     expect(ch.note.endsWith('。')).toBe(true)
   })
@@ -141,7 +141,7 @@ describe('什么时候不画', () => {
     // 变异：去掉「全为 0」的判断 → 画一张空柱图，红
     const ch = creditPlanChart(input([buy('2026-08-05', 300, 'jd'), repay('2026-08-10', 500, 'jd')], '2026-09-20'))
     expect(ch.option).toBeNull()
-    expect(ch.empty).toBe('往后 12 个月白条没有要还的')
+    expect(ch.empty).toBe('未来12个月白条无待还')
     expect(ch.tiles).toBeUndefined()
   })
 })
@@ -153,7 +153,7 @@ describe('样子', () => {
     const ps = (i: number) => v.o!.series.map((s) => ({ dataIndex: i, marker: '', seriesName: s.name, value: s.data[i] }))
     const oct = v.o!.tooltip.formatter(ps(0))
     for (const want of ['2026年10月', '京东白条', '¥400.00', '花呗', '¥100.00', '合计', '¥500.00']) expect(oct).toContain(want)
-    expect(v.o!.tooltip.formatter(ps(5))).toContain('没有要还的')
+    expect(v.o!.tooltip.formatter(ps(5))).toContain('无待还')
   })
 
   it('账户名里带尖括号（「<Steam>分期」）：提示框里原样显示，不被浏览器当成标签吞掉', () => {
@@ -169,8 +169,8 @@ describe('样子', () => {
     // 手机上一格一百来 px，「10月 ¥12,345.00」塞在值里会被截成「10月 ¥12,3…」（审阅 #12）。
     // 变异：月份写回值里（`${月}月 ${金额}`）→ 红
     const v = view(input([buy('2026-09-01', 12345, 'jd')], '2026-09-20'))
-    const t = v.ch.tiles!.find((x) => x.label.startsWith('最重'))!
-    expect(t).toEqual({ label: '最重：10月', value: '¥12,345.00' })
+    const t = v.ch.tiles!.find((x) => x.label.startsWith('最高'))!
+    expect(t).toEqual({ label: '最高：10月', value: '¥12,345.00' })
   })
 
   it('入场动画：一根柱子里各段接力长（上一段长完下一段才开始），缓动 linear，同统计页的堆叠柱', () => {

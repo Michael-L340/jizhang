@@ -83,12 +83,12 @@ export function waterfallSteps(inp: Pick<MoreInput, 'txs' | 'cats' | 'ym'>): Ste
 export function waterfall(inp: MoreInput, axisWidth = WATERFALL_AXIS_W): MoreChart {
   const base = {
     key: 'waterfall',
-    title: '钱去哪了',
+    title: '收支结余',
     span: monthSpan(inp.ym, inp.ym),
-    note: '收入起步，按支出大类从大到小一段段扣掉，最后剩下的是结余（负数 = 花超了）。转账、还白条、校准不算。',
+    note: '以收入为起点，按支出大类从大到小逐项扣除，剩余为结余（负数表示超支）。转账、还白条、校准不计。',
   }
   const steps = waterfallSteps(inp)
-  if (!steps) return { ...base, option: null, empty: '这个月没有收入也没有支出' }
+  if (!steps) return { ...base, option: null, empty: '所选月份无收支' }
 
   const income = steps[0].amount
   const expense = steps.filter((s) => s.id !== 'income' && s.id !== 'net').reduce((t, s) => t + s.amount, 0)
@@ -127,7 +127,7 @@ export function waterfall(inp: MoreInput, axisWidth = WATERFALL_AXIS_W): MoreCha
           const rows = [head]
           if (s.id !== 'income' && s.id !== 'net') {
             if (expense > 0) rows.push(`<span style="opacity:.75">占支出</span><span style="${RIGHT}">${Math.round((s.amount / expense) * 100)}%</span>`)
-            rows.push(`<span style="opacity:.75">扣完还剩</span><span style="${RIGHT}">${s.lo < 0 ? '-' : ''}${yuan(Math.abs(s.lo) / 100)}</span>`)
+            rows.push(`<span style="opacity:.75">剩余</span><span style="${RIGHT}">${s.lo < 0 ? '-' : ''}${yuan(Math.abs(s.lo) / 100)}</span>`)
           } else if (s.id === 'net' && income > 0) {
             rows.push(`<span style="opacity:.75">储蓄率</span><span style="${RIGHT}">${Math.round((s.amount / income) * 100)}%</span>`)
           }

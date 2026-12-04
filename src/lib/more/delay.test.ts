@@ -58,8 +58,8 @@ describe('补记延迟：打开看到什么', () => {
     expect(c.empty).toBeUndefined()
     expect(c.tiles).toEqual([
       { label: '平均延迟', value: '21.3 小时' },
-      { label: '当天记的', value: '60%' },
-      { label: '拖过一天的', value: '1 笔' },
+      { label: '当天录入', value: '60%' },
+      { label: '延迟超1天', value: '1 笔' },
     ])
   })
 
@@ -70,7 +70,7 @@ describe('补记延迟：打开看到什么', () => {
     expect(s.skipped).toBe(1)
     const only = delay(inputOf([tx('2026-09-20', bj('2026-09-15', 9)), tx('2026-09-25', bj('2026-09-01', 9))]))
     expect(only.tiles).toBeUndefined()
-    expect(only.empty).toBe('这段时间的记录都是提前记的，算不出延迟')
+    expect(only.empty).toBe('所选时段的记录均为提前录入的，无法计算延迟')
   })
 
   it('按北京时间认日子：9/8 凌晨 0:30（UTC 还是 9/7）记 9/8 的宵夜 = 当天记的；9/7 的账 9/8 凌晨 4 点（UTC 还是 9/7）才记 = 隔天', () => {
@@ -82,14 +82,14 @@ describe('补记延迟：打开看到什么', () => {
     expect(s.sameDay).toBe(1)
     // 宵夜：中午之前 → 0；隔天那笔：9/7 12:00 → 9/8 04:00 = 16 小时
     expect(s.meanHours).toBe(8)
-    expect(tiles(delay(inputOf([snack, late])))['当天记的']).toBe('50%')
+    expect(tiles(delay(inputOf([snack, late])))['当天录入']).toBe('50%')
   })
 
   it('一周的账周末一口气补：平均 3 天 → 写成「3.0 天」，不写「72.0 小时」', () => {
     // 变异：fmtDelay 去掉换成天的那一支 → 「72.0 小时」，红
     const txs = ['2026-09-01', '2026-09-02', '2026-09-03'].map((d) => tx(d, bj(addDays(d, 3), 12)))
     expect(tiles(delay(inputOf(txs)))['平均延迟']).toBe('3.0 天')
-    expect(tiles(delay(inputOf(txs)))['拖过一天的']).toBe('3 笔')
+    expect(tiles(delay(inputOf(txs)))['延迟超1天']).toBe('3 笔')
   })
 
   it('拖过一天的边界：9/1 的账 9/3 零点 05 分才记 → 算拖过一天；9/2 夜里 23:59 记 → 隔天，不算', () => {
@@ -137,7 +137,7 @@ describe('补记延迟：打开看到什么', () => {
     // 变异：空状态那条 return 带上 option: {} → 不再是「只有数字的卡」，红
     const c = delay(inputOf([]))
     expect(c.option).toBeNull()
-    expect(c.empty).toBe('这段时间没有收支记录')
+    expect(c.empty).toBe('所选时段无收支记录')
     expect(c.span).toBe('26.9')
     expect(c.note.endsWith('。')).toBe(true)
     expect(pointMode(delay(inputOf(BOOK)))).toBeNull()
@@ -156,9 +156,9 @@ describe('补记延迟：整批导入的不算', () => {
     // 变异：去掉导入那一关（不看 importMinutes）→ 35 笔、平均几十天，红
     const imported = batch(30, '2025-10-01', 10, bj('2026-09-02', 10))
     const c = delay(inputOf([...BOOK, ...imported], '2025-10-01', '2026-09-28'))
-    expect(tiles(c)).toEqual({ 平均延迟: '21.3 小时', 当天记的: '60%', 拖过一天的: '1 笔' })
+    expect(tiles(c)).toEqual({ 平均延迟: '21.3 小时', 当天录入: '60%', 延迟超1天: '1 笔' })
     // 导入那 30 笔的账上日期是 25/10/1 … 26/7/18，全在近一年里
-    expect(c.note).toContain('整批导入的 30 笔不算')
+    expect(c.note).toContain('批量导入的30笔不计')
     expect(c.note.endsWith('。')).toBe(true)
     // 没有导入的时候不提这一句
     expect(delay(inputOf(BOOK)).note).not.toContain('导入')
@@ -195,7 +195,7 @@ describe('补记延迟：整批导入的不算', () => {
     const s = delayStats(txs, '2026-09-01', '2026-09-28')
     expect([s.n, s.imported]).toEqual([0, 18])
     const c = delay(inputOf(txs))
-    expect(c.empty).toBe('这段时间的记录都是整批导入的，算不出延迟')
+    expect(c.empty).toBe('所选时段的记录均为批量导入的，无法计算延迟')
     expect(c.tiles).toBeUndefined()
   })
 })

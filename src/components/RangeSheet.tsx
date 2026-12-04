@@ -15,7 +15,7 @@ export interface RangeValue {
 /** 「本月 / 本年」和「近 N 个月」一样，都以顶部选中的月份为「现在」（用户 2026-09-21 加的两项） */
 export const RANGE_LABEL: Record<RangeKind, string> = {
   month: '本月',
-  d30: '近 30 天',
+  d30: '近30天',
   ytd: '本年',
   quarter: '近三个月',
   half: '近半年',

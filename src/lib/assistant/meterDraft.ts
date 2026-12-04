@@ -43,7 +43,7 @@ export const meterAt = (m: Pick<MeterDraft, 'at'>, now: number): number => m.at 
 
 /** 能不能存；不能就说为什么（显示在卡片上，「记上」灰着） */
 export function meterProblem(m: Pick<MeterDraft, 'centi' | 'at'>, now: number): string | null {
-  if (m.centi === null) return '读数不对，点开改一下'
+  if (m.centi === null) return '读数有误，请修改'
   // 和用电页一样留一分钟余量：手机时钟差几十秒不该拦
   if (m.at !== null && m.at > now + 60_000) return '时间不能晚于现在'
   return null

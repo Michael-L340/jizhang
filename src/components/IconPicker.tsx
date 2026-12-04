@@ -7,7 +7,7 @@ interface Props {
   /** 当前选中的图标，emoji 或 `img:<名字>` */
   value: string | null | undefined
   onPick: (icon: string) => void
-  /** 含「最近用过」「我的图」两个虚拟组，顺序就是底部标签栏的顺序 */
+  /** 含「最近使用」「我的图」两个虚拟组，顺序就是底部标签栏的顺序 */
   groups: IconGroup[]
   /** 打开时定位到哪一组（value 没落在任何一组里时用） */
   fallbackGroup?: string
@@ -92,10 +92,10 @@ export function IconPicker({ value, onPick, groups, fallbackGroup = '主食餐�
                 <CatIcon icon={e} size={30} />
               </button>
             ))}
-            {/* 空组也有一页。不给一句话的话，点「最近用过」看到的是一片白，像卡住了 */}
+            {/* 空组也有一页。不给一句话的话，点「最近使用」看到的是一片白，像卡住了 */}
             {p.items.length === 0 ? (
               <div className="col-span-8 flex items-center justify-center text-xs text-muted" style={{ height: PAGE_H }}>
-                {groups[p.groupIndex]?.name === '最近用过' ? '选过的图标会出现在这里' : '这一组还是空的'}
+                {groups[p.groupIndex]?.name === '最近使用' ? '暂无最近使用的图标' : '本组暂无图标'}
               </div>
             ) : null}
           </div>

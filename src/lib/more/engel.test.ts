@@ -74,7 +74,7 @@ describe('吃饭占多少：打开看到什么', () => {
     // 变异：分母漏掉「未分类」（`if (t.category_id) totals[i] += t.amount`）→ 150 ÷ 550，红
     const c = engel(inputOf(BOOK))
     expect(c.key).toBe('engel')
-    expect(c.title).toBe('吃饭占多少')
+    expect(c.title).toBe('餐饮占比')
     expect(c.span).toBe('25.10–26.9')
     const d = line(c)
     expect(d).toHaveLength(12)
@@ -99,7 +99,7 @@ describe('吃饭占多少：打开看到什么', () => {
   it('12 个月平均按钱算：8 月 10%（100/1000）、9 月 25%（150/600）→ 250 ÷ 1600 = 16%，不是两个百分比平均的 18%', () => {
     // 变异：overallShare 改成对有数的月份的 rate 直接取平均 → 18%，红
     const c = engel(inputOf(BOOK))
-    expect(c.tiles?.[1]).toEqual({ label: '12 个月平均', value: '16%' })
+    expect(c.tiles?.[1]).toEqual({ label: '12个月平均', value: '16%' })
   })
 
   it('翻回 8 月看（今天 9/28）：格子写「8月」不写「本月」；区间是 25.9–26.8', () => {
@@ -134,13 +134,13 @@ describe('吃饭占多少：打开看到什么', () => {
     const c = engel(inputOf(txs, '2026-09', cats))
     // (60 + 100 + 40 + 200) ÷ (60 + 100 + 40 + 200 + 600) = 40%
     expect(line(c)[11]).toBe(40)
-    expect(c.title).toBe('吃饭占多少')
+    expect(c.title).toBe('餐饮占比')
     // 按 12 个月各花多少排：午饭 200、外卖饭 100、日常餐饮 60、饮品 40
     expect(c.note).toContain('「午饭」「外卖饭」「日常餐饮」「饮品」')
     expect(c.note).not.toContain('饭补')
     expect(c.note).not.toContain('午餐')
     expect(c.note).not.toContain('晚餐')
-    expect(opt(c).series[0].name).toBe('吃饭')
+    expect(opt(c).series[0].name).toBe('餐饮')
   })
 
   it('用户真实的分类（一级「日常开支」…「意外开支」，日常开支下「午餐」「早餐」「通勤交通」）：认得出吃饭，只算午餐早餐，不算通勤交通、也不算直接记在「日常开支」上的', () => {
@@ -175,13 +175,13 @@ describe('吃饭占多少：打开看到什么', () => {
     expect(rows[11].part).toBe(40000)
     expect(rows[11].total).toBe(200000)
     const c = engel(inputOf(txs, '2026-09', cats))
-    expect(c.title).toBe('吃饭占多少')
+    expect(c.title).toBe('餐饮占比')
     expect(line(c)[11]).toBe(20)
     expect(c.note).toContain('「午餐」「早餐」')
     expect(c.note).not.toContain('通勤交通')
-    expect(c.note).not.toContain('没有名字像吃饭')
+    expect(c.note).not.toContain('无餐饮类支出分类')
     const tip = opt(c).tooltip.formatter([{ dataIndex: 11 }])
-    expect(tip).toContain('吃饭')
+    expect(tip).toContain('餐饮')
     expect(tip).toContain('¥400.00')
     expect(tip).toContain('¥2,000.00')
     // 两个二级合起来，流水页筛不到「只看午餐和早餐」，也不能筛「日常开支」（会带上通勤交通）→ 只筛到支出
@@ -220,8 +220,8 @@ describe('吃饭占多少：打开看到什么', () => {
       spend('2026-05-01', 5000, null),
     ]
     const c = engel(inputOf(txs, '2026-09', cats))
-    expect(c.title).toBe('吃饭占多少')
-    expect(c.note).toContain('没有名字像吃饭的支出分类')
+    expect(c.title).toBe('餐饮占比')
+    expect(c.note).toContain('无餐饮类支出分类')
     expect(c.note).toContain('「娱乐」')
     // 9 月：500 ÷ 2000 = 25%；3 月：100%；5 月：全是没分类的 → 0%
     expect(line(c)[11]).toBe(25)
@@ -252,7 +252,7 @@ describe('吃饭占多少：打开看到什么', () => {
     const c = engel(inputOf(BOOK))
     expect(c.onPoint!(0, 0)).toBeNull()
     const tip0 = opt(c).tooltip.formatter([{ dataIndex: 0 }])
-    expect(tip0).toContain('这个月没有支出')
+    expect(tip0).toContain('当月无支出')
     expect(tip0).not.toContain('再点一下看流水')
     expect(opt(c).tooltip.formatter([{ dataIndex: 11 }])).toContain('再点一下看流水')
   })
@@ -277,12 +277,12 @@ describe('吃饭占多少：打开看到什么', () => {
     // 变异：删掉第一个 empty 分支 → 落到第二句「都没记分类」，原因说错了，红
     const c = engel(inputOf([tx({ type: 'income', amount: 100, date: '2026-09-01', category_id: 'salary' })]))
     expect(c.option).toBeNull()
-    expect(c.empty).toBe('这 12 个月没有支出记录')
+    expect(c.empty).toBe('所选12个月无支出记录')
     expect(c.span).toBe('25.10–26.9')
     expect(c.note.endsWith('。')).toBe(true)
     const c2 = engel(inputOf([spend('2026-09-01', 30, null)], '2026-09', [cat('pet', null, '宠物')]))
     expect(c2.option).toBeNull()
-    expect(c2.empty).toMatch(/没记分类/)
+    expect(c2.empty).toMatch(/未分类/)
   })
 })
 

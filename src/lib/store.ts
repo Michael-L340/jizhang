@@ -266,10 +266,10 @@ const mrSide: Side<MeterReading> = {
   unpack: unpackMrOutbox,
   put: (v) => api.insertMeterReading(v),
   del: (id) => api.deleteMeterReading(id),
-  what: '这条读数',
+  what: '读数',
   failPut: '记录读数失败',
   failDel: '删除读数失败',
-  rejected: '有 1 条读数上传被拒绝',
+  rejected: '有1条读数上传被拒绝',
 }
 
 const mnSide: Side<MeterNote> = {
@@ -283,10 +283,10 @@ const mnSide: Side<MeterNote> = {
   unpack: unpackMnOutbox,
   put: (v) => api.saveMeterNote(v),
   del: (id) => api.deleteMeterNote(id),
-  what: '这条备注',
+  what: '备注',
   failPut: '保存备注失败',
   failDel: '删除备注失败',
-  rejected: '有 1 条备注上传被拒绝',
+  rejected: '有1条备注上传被拒绝',
 }
 
 const pfSide: Side<Pref> = {
@@ -300,10 +300,10 @@ const pfSide: Side<Pref> = {
   unpack: unpackPfOutbox,
   put: (v) => api.savePref(v),
   del: (id) => api.deletePref(id),
-  what: '这项设置',
+  what: '设置',
   failPut: '保存设置失败',
   failDel: '恢复默认失败',
-  rejected: '有 1 项设置上传被拒绝',
+  rejected: '有1项设置上传被拒绝',
 }
 
 /** 对三张表各做一遍（泛型函数不能直接吃联合类型，所以这么转一手） */
@@ -429,7 +429,7 @@ function enqueue(id: string, v: Transaction | typeof DELETED): boolean {
 
 /** 离线写入那句 toast：队列没存进本机就不能说「已存在本机」——关掉 App 这几笔就没了 */
 function offlineToast(saved: boolean, what: string): string {
-  return saved ? `没网，${what}已存在本机，联网后自动上传` : `没网，这台设备也存不下：先别关 App，联网后会自动上传`
+  return saved ? `未联网，${what}已存在本机，联网后自动上传` : `未联网且本机保存失败，请勿关闭App，联网后会自动上传`
 }
 
 /**
@@ -446,7 +446,7 @@ function offlineToast(saved: boolean, what: string): string {
 export const WRITE_WAIT_MS = 4_000
 const SLOW = new Error('网太慢')
 function slowToast(saved: boolean, what: string): string {
-  return saved ? `网太慢，${what}先存在本机，稍后自动上传` : `网太慢，这台设备也存不下：先别关 App，稍后会自动上传`
+  return saved ? `网络较慢，${what}已存在本机，稍后自动上传` : `网络较慢且本机保存失败，请勿关闭App，稍后会自动上传`
 }
 /** p 在 ms 内有结果就照它的结果；过了时间返回 false，p 之后成功失败都不管（失败那支必须接着，不然是未处理的报错） */
 function within(p: Promise<void>, ms: number): Promise<boolean> {
@@ -649,7 +649,7 @@ function adoptLocalPrice(): Promise<void> {
 function noteCacheFailure(): void {
   if (useStore.getState().cacheDegraded) return
   useStore.setState({ cacheDegraded: true })
-  useStore.getState().showToast('本机缓存写不进去，离线时看到的可能是旧数据')
+  useStore.getState().showToast('本机缓存写入失败，离线时可能显示旧数据')
 }
 
 /** 退出登录就换代：之前排上的写入落地时不许再动 state（它写的是上一个账号的账本；删除排在它后面，cache.ts 保证） */
@@ -835,7 +835,7 @@ export const useStore = create<State>((set, get) => ({
     }
     set({ outboxCount: outboxSize() })
     noteBackend(backend)
-    if (failed && !cache) get().showToast('本机缓存这次没读出来，联网后会恢复')
+    if (failed && !cache) get().showToast('本机缓存读取失败，联网后会恢复')
     // 本机存着会话钥匙就先按登录着渲染（缓存的账本马上能看、能记）；下面那句断网时要等 25 秒才回来
     if (api.hasStoredSession()) set({ auth: 'in' })
     const signedIn = await api.hasSession()
@@ -961,7 +961,7 @@ export const useStore = create<State>((set, get) => ({
           outboxTx.delete(id)
           saveOutbox()
           if (v !== DELETED) set((st) => ({ transactions: st.transactions.filter((x) => x.id !== id) }))
-          get().showToast(`有 1 笔上传被拒绝，已从本机移除：${api.friendlyError(e)}`)
+          get().showToast(`有1笔上传被拒绝，已从本机移除：${api.friendlyError(e)}`)
         }
       }
       // 电表读数、用电备注、参数：同一套（按 id 覆盖写入，传几次都是同一条）。前面断了，后面这轮都不试
@@ -1188,7 +1188,7 @@ export const useStore = create<State>((set, get) => ({
     // 不吭声的话用户以为自己建了个干干净净的新分类。
     const reuse = async (existing: Category): Promise<Category> => {
       if (existing.is_archived && (await get().updateCategory(existing.id, { is_archived: false }))) {
-        get().showToast(`「${existing.name}」之前归档过，已经恢复，历史记录一起回来了`)
+        get().showToast(`「${existing.name}」曾被归档，现已恢复，历史记录一并还原`)
       }
       return existing
     }
@@ -1334,7 +1334,7 @@ export const useStore = create<State>((set, get) => ({
             /* 同上 */
           }
         }
-        throw new RestoreFailed(`恢复失败：${why}。云端一条数据都没删，账本还是原来的样子，联网之后可以再试一次。`)
+        throw new RestoreFailed(`恢复失败：${why}。云端数据未改动，联网后可重试。`)
       }
       // 到这里云端已经被清空（或清了一半），必须立刻把底稿写回去。
       // importAll 是按 id 的 upsert，重复执行安全；每 500 条一批，不是事务。
@@ -1348,10 +1348,10 @@ export const useStore = create<State>((set, get) => ({
       }
       throw new RestoreFailed(
         rollbackErr === null
-          ? `恢复失败：${why}。你的账本已经退回操作前的样子（备份文件里有、操作前没有的记录可能还留着，多出来的看一眼条数就知道）。`
-          : `恢复失败：${why}。自动退回也没成功（${rollbackErr}），云端现在可能只有一部分数据。` +
-            '别在这个页面上做别的操作：手机里那个备份文件先别删，等有网了回到这一页，用同一个文件再走一次「整库恢复」——' +
-            '同一个文件重复导入是安全的，不会变成两份。',
+          ? `恢复失败：${why}。账本已回退至操作前状态（备份中有、操作前没有的记录可能仍保留，可核对记录条数）。`
+          : `恢复失败：${why}。自动回退也未成功（${rollbackErr}），云端可能只有部分数据。` +
+            '请勿在此页进行其他操作，并保留备份文件；联网后回到此页，用同一文件重新执行「整库恢复」——' +
+            '重复导入同一文件不会产生重复数据。',
       )
     } finally {
       await pullAfterWrite(get)

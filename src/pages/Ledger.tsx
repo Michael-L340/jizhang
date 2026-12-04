@@ -246,7 +246,7 @@ export function Ledger() {
     }
     // 那个月一条记录都没有时也要收尾，否则提示永远不弹、target 永不清空
     scrolledFor.current = target
-    showToast(`${fmtDateZh(target, false)} 没有记录`)
+    showToast(`${fmtDateZh(target, false)}无记录`)
     setTarget(null)
   }, [target, groups, showToast, params])
   // 按筛选后的口径算。传全量 txs 的话，选了「微信」之后列表和每日小计都只剩微信，
@@ -274,7 +274,7 @@ export function Ledger() {
             <input
               autoFocus
               className="flex-1 min-w-0 bg-transparent outline-none text-sm"
-              placeholder="搜备注、分类、账户、金额"
+              placeholder="搜索备注、分类、账户、金额"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
@@ -320,7 +320,7 @@ export function Ledger() {
                   ) : null}
                 </>
               ) : (
-                '没有找到'
+                '无匹配结果'
               )
             ) : all ? (
               // 全部模式：不算「有史以来的支出」（没人要看），只报笔数；开了筛选才把筛出来的收支写上
@@ -380,7 +380,7 @@ export function Ledger() {
       </div>
 
       {groups.length === 0 ? (
-        <div className="text-center text-muted text-sm py-16">{searching ? '没有找到' : all ? (filtered ? '没有符合筛选的记录' : '还没有记录') : '这个月没有记录'}</div>
+        <div className="text-center text-muted text-sm py-16">{searching ? '无匹配结果' : all ? (filtered ? '无符合条件的记录' : '暂无记录') : '该月无记录'}</div>
       ) : (
         sections.map((sec) => (
           <div key={sec.ym}>
@@ -451,7 +451,7 @@ export function Ledger() {
           加载中…
         </div>
       ) : sectioned && groups.length ? (
-        <div className="text-center text-xs text-muted pt-6">没有更早的了</div>
+        <div className="text-center text-xs text-muted pt-6">已全部加载</div>
       ) : null}
 
       <Sheet open={open} onClose={() => setOpen(false)} title="筛选">
@@ -531,7 +531,7 @@ export function Ledger() {
           <span className="text-muted">–</span>
           <AmountBox value={filter.maxCents} placeholder="最高" onChange={(maxCents) => setFilter({ ...filter, maxCents })} />
         </div>
-        {amountBad ? <div className="text-xs text-expense mb-4">最低比最高还大</div> : null}
+        {amountBad ? <div className="text-xs text-expense mb-4">最低不能高于最高</div> : null}
         <div className="text-xs text-muted mb-2">日期</div>
         {/* 两头都含，空着 = 不限；和顶上的月份一起生效（助手「最近两个月」跳过来时月份已经切到「全部」） */}
         <div className={`flex items-center gap-2 ${dateBad ? 'mb-1.5' : 'mb-4'}`}>
@@ -539,7 +539,7 @@ export function Ledger() {
           <span className="text-muted">–</span>
           <DateBox value={filter.toDate} label="结束日期" onChange={(toDate) => setFilter({ ...filter, toDate })} />
         </div>
-        {dateBad ? <div className="text-xs text-expense mb-4">开始比结束还晚</div> : null}
+        {dateBad ? <div className="text-xs text-expense mb-4">开始不能晚于结束</div> : null}
         {mode === 'inner' ? (
           <>
             {/* 只在里页面出现。外页面的筛选弹层里没有这一项，那边不能有任何暗示「有东西被藏了」的字 */}

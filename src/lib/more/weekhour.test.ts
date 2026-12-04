@@ -121,7 +121,7 @@ describe('weekhour：打开「什么时候最爱花钱」看到什么', () => {
     const fmt = (c.option as { tooltip: { formatter: (p: { value: [number, number, number] }) => string } }).tooltip.formatter
     expect(fmt({ value: [2, 1, 40] })).toContain('¥40.00 · 3 笔')
     expect(fmt({ value: [2, 1, 40] })).toContain('周三 中')
-    expect(fmt({ value: [0, 0, 0] })).toContain('没花钱')
+    expect(fmt({ value: [0, 0, 0] })).toContain('无支出')
   })
 
   it('图的样子：横轴一到日、纵轴早中晚夜（早在上）、色条在底部、28 格都在、颜色全来自 palette.CHART', () => {
@@ -135,7 +135,7 @@ describe('weekhour：打开「什么时候最爱花钱」看到什么', () => {
       series: Series[]
     }
     expect(c.key).toBe('weekhour')
-    expect(c.title).toBe('什么时候最爱花钱')
+    expect(c.title).toBe('消费时段分布')
     expect(o.xAxis.data).toEqual(['一', '二', '三', '四', '五', '六', '日'])
     expect(o.yAxis.data).toEqual(['早', '中', '晚', '夜'])
     expect(o.yAxis.inverse).toBe(true)

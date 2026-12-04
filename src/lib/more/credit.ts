@@ -20,7 +20,7 @@ import type { MoreChart, MoreInput } from './types'
 
 const KEY = 'credit'
 const TITLE = '白条'
-const NOTE = '每月月底几家白条的欠款之和，还多了的不抵别家；本期该还按今天算，含逾期没还完的。'
+const NOTE = '每月末各平台白条欠款之和，多还部分不抵扣其他平台；本期应还按今日计算，含逾期未还部分。'
 
 /**
  * 纯函数量不到屏幕宽，x 轴标签按这个宽度排（和统计页在没有 window 时的兜底一致：393 − 64 − 44）。
@@ -41,7 +41,7 @@ export function creditChart(inp: MoreInput, axisWidth = CREDIT_AXIS_W): MoreChar
   // 按月底取点：半截月份也是按整月画的，所以标题旁写整月（「25.10–26.9」）
   const base = { key: KEY, title: TITLE, span: monthSpan(monthOf(inp.start), monthOf(inp.end)), note: NOTE }
   const { credits } = splitAccounts(inp.accounts)
-  if (!credits.length) return { ...base, option: null, empty: '还没有白条账户' }
+  if (!credits.length) return { ...base, option: null, empty: '暂无白条账户' }
 
   const keys = bucketKeys(inp.start, inp.end, 'month')
   const { byAccount } = balanceSeries(inp.txs, credits, keys, 'month')
@@ -50,10 +50,10 @@ export function creditChart(inp: MoreInput, axisWidth = CREDIT_AXIS_W): MoreChar
   const due = [...dueNow(inp.txs, credits, inp.today).values()].reduce((s, v) => s + v, 0)
   const owed = debtOf(balances(inp.txs, credits), credits)
 
-  if (owed === 0 && due === 0 && debt.every((v) => v === 0)) return { ...base, option: null, empty: '白条没有欠款' }
+  if (owed === 0 && due === 0 && debt.every((v) => v === 0)) return { ...base, option: null, empty: '白条无欠款' }
 
   const tiles = [
-    { label: '本期该还', value: yuan(due) },
+    { label: '本期应还', value: yuan(due) },
     { label: '欠款合计', value: yuan(owed) },
   ]
   const axis = axisLabels(keys, 'month', axisWidth)

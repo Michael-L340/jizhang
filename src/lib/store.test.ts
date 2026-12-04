@@ -432,7 +432,7 @@ describe('S2 本机缓存（账本在 IndexedDB）', () => {
     await flushed()
     expect(st().cacheDegraded).toBe(true)
     const firstToast = st().toast
-    expect(firstToast?.msg).toContain('缓存写不进去')
+    expect(firstToast?.msg).toContain('缓存写入失败')
 
     st().persist()
     await flushed()
@@ -695,7 +695,7 @@ describe('IndexedDB 不可用时退回 localStorage', () => {
     getSpy.mockRestore()
     void real
     expect(ids()).toEqual(['q1']) // 队列那笔照样显示，不是一张让人以为丢了账的白纸
-    expect(st().toast?.msg).toContain('没读出来')
+    expect(st().toast?.msg).toContain('读取失败')
     api.upsertTx.mockRejectedValueOnce(offline())
     store.useStore.setState({ auth: 'in' }) // 本机存着会话钥匙、按登录着渲染的那种（init 里没联网判成了没登录）
     await st().flushOutbox() // 网没真通，补传失败，finally 里会 persist
@@ -867,7 +867,7 @@ describe('导入与整库恢复', () => {
     // step==='meter_readings'（0011 起排第一句）表示第一条就没发出去，云端还是原样
     store.useStore.setState({ transactions: [tx('old1')] })
     api.wipeAll.mockRejectedValueOnce(Object.assign(new Error('网络不通'), { step: 'meter_readings' }))
-    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/一条数据都没删/)
+    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/云端数据未改动/)
     expect(api.importAll).not.toHaveBeenCalled()
   })
 
@@ -880,8 +880,8 @@ describe('导入与整库恢复', () => {
     const e = (await st()
       .restoreSnapshot(snapshot)
       .catch((x: unknown) => x)) as Error
-    expect(e.message).not.toMatch(/一条数据都没删/)
-    expect(e.message).toMatch(/退回操作前/)
+    expect(e.message).not.toMatch(/云端数据未改动/)
+    expect(e.message).toMatch(/回退至操作前/)
     expect(api.importAll).toHaveBeenCalledTimes(1)
     expect(api.importAll.mock.calls[0][0].meter_readings.map((m: MeterReading) => m.id)).toEqual(['m1'])
   })
@@ -892,7 +892,7 @@ describe('导入与整库恢复', () => {
     api.wipeAll.mockRejectedValueOnce(Object.assign(new Error('网络不通'), { step: 'transactions' }))
     api.importAll.mockResolvedValueOnce(undefined)
     api.fetchAll.mockResolvedValueOnce({ ...snap(), meter_readings: [mr('m1'), mr('m2', 339500)] })
-    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/退回操作前/)
+    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/回退至操作前/)
     expect(api.importAll).toHaveBeenCalledTimes(1)
     expect(api.importAll.mock.calls[0][0].meter_readings).toEqual([mr('m1'), mr('m2', 339500)])
   })
@@ -904,13 +904,13 @@ describe('导入与整库恢复', () => {
     api.wipeAll.mockRejectedValueOnce(Object.assign(new Error('网络不通'), { step: 'transactions' }))
     api.importAll.mockResolvedValueOnce(undefined)
     api.fetchAll.mockResolvedValueOnce(snap([tx('old1')]))
-    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/退回操作前/)
+    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/回退至操作前/)
     expect(api.importAll).toHaveBeenCalledTimes(1)
     expect(api.importAll.mock.calls[0][0].transactions.map((t: Transaction) => t.id)).toEqual(['old1'])
     // 删流水那句失败：电表读数和外页面校准记录已经删掉了，同样要回滚
     api.importAll.mockResolvedValueOnce(undefined)
     api.fetchAll.mockResolvedValueOnce(snap([tx('old1')]))
-    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/退回操作前/)
+    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/回退至操作前/)
     expect(api.importAll).toHaveBeenCalledTimes(2)
   })
 
@@ -921,7 +921,7 @@ describe('导入与整库恢复', () => {
     api.importAll.mockRejectedValueOnce(new Error('网络不通'))
     api.importAll.mockResolvedValueOnce(undefined)
     api.fetchAll.mockResolvedValueOnce({ ...snap([tx('old1')]), facade_adjusts: [fa('f1')], meter_readings: [mr('m1')] })
-    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/退回操作前/)
+    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow(/回退至操作前/)
     expect(api.importAll.mock.calls[1][0].facade_adjusts.map((f: FacadeAdjust) => f.id)).toEqual(['f1'])
     expect(api.importAll.mock.calls[1][0].meter_readings.map((m: MeterReading) => m.id)).toEqual(['m1'])
   })
@@ -935,7 +935,7 @@ describe('导入与整库恢复', () => {
     api.importAll.mockResolvedValueOnce(undefined) // 回滚成功
     api.fetchAll.mockResolvedValueOnce(snap([tx('old1'), tx('old2')]))
 
-    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow('恢复失败：网络不通。你的账本已经退回操作前的样子（')
+    await expect(st().restoreSnapshot(snapshot)).rejects.toThrow('恢复失败：网络不通。账本已回退至操作前状态（')
     expect(api.importAll).toHaveBeenCalledTimes(2)
     // 回滚写回去的必须是「操作前」那份，不是要恢复的那份
     expect(api.importAll.mock.calls[1][0].transactions.map((t: Transaction) => t.id)).toEqual(['old1', 'old2'])
@@ -952,9 +952,9 @@ describe('导入与整库恢复', () => {
     const e = (await st()
       .restoreSnapshot(snapshot)
       .catch((x: unknown) => x)) as Error
-    expect(e.message).toContain('自动退回也没成功')
-    expect(e.message).toContain('备份文件先别删')
-    expect(e.message).toContain('再走一次「整库恢复」')
+    expect(e.message).toContain('自动回退也未成功')
+    expect(e.message).toContain('保留备份文件')
+    expect(e.message).toContain('重新执行「整库恢复」')
   })
 
   it('导入中途失败，界面也要拉到云端真实状态，不能停在「什么都没发生」', async () => {
@@ -1180,7 +1180,7 @@ describe('新增分类', () => {
     expect(api.addCategory).not.toHaveBeenCalled()
     expect(st().categories[0].is_archived).toBe(false)
     expect(st().toast?.msg).toContain('午餐')
-    expect(st().toast?.msg).toContain('已经恢复') // 修复前一声不吭
+    expect(st().toast?.msg).toContain('已恢复') // 修复前一声不吭
   })
 
   it('同名分类没归档 → 直接复用，什么都不用提示', async () => {
@@ -1197,7 +1197,7 @@ describe('新增分类', () => {
 
     expect((await st().addCategory('expense', null, '午餐'))?.id).toBe('c9')
     expect(st().categories[0].is_archived).toBe(false)
-    expect(st().toast?.msg).toContain('已经恢复')
+    expect(st().toast?.msg).toContain('已恢复')
   })
 })
 
@@ -1718,7 +1718,7 @@ describe('记账：网太慢', () => {
     expect(ids()).toContain('t1')
     expect(st().outboxCount).toBe(1)
     expect(outboxIds()).toEqual(['t1'])
-    expect(st().toast?.msg).toBe('网太慢，先存在本机，稍后自动上传')
+    expect(st().toast?.msg).toBe('网络较慢，已存在本机，稍后自动上传')
   })
 
   it('改一笔、删一笔：一样最多等 WRITE_WAIT_MS', async () => {
@@ -1729,11 +1729,11 @@ describe('记账：网太慢', () => {
     const edit = st().editTx(tx('t1', { amount: 200 }))
     await vi.advanceTimersByTimeAsync(store.WRITE_WAIT_MS + 10)
     expect(await edit).toBe(true)
-    expect(st().toast?.msg).toBe('网太慢，改动先存在本机，稍后自动上传')
+    expect(st().toast?.msg).toBe('网络较慢，改动已存在本机，稍后自动上传')
     const del = st().removeTx('t2')
     await vi.advanceTimersByTimeAsync(store.WRITE_WAIT_MS + 10)
     expect(await del).toBe(true)
-    expect(st().toast?.msg).toBe('网太慢，删除先存在本机，稍后自动上传')
+    expect(st().toast?.msg).toBe('网络较慢，删除已存在本机，稍后自动上传')
     expect(st().transactions.map((t) => [t.id, t.amount])).toEqual([['t1', 200]])
     expect(outboxIds().sort()).toEqual(['t1', 't2'])
   })
@@ -1893,7 +1893,7 @@ describe('电表读数：待上传队列', () => {
     expect(done).toBe(true)
     expect(st().meter_readings.map((m) => m.id)).toEqual(['m1'])
     expect(st().outboxCount).toBe(1)
-    expect(st().toast?.msg).toBe("网太慢，这条读数先存在本机，稍后自动上传")
+    expect(st().toast?.msg).toBe("网络较慢，读数已存在本机，稍后自动上传")
     // 原来那次到了，补传自己跟上（2026-11-07 起：要等它有结果才补传，见 sendWithin）
     api.insertMeterReading.mockResolvedValue(undefined)
     land()
@@ -2130,7 +2130,7 @@ describe('用电备注', () => {
     store.useStore.setState({ meter_notes: [note('2026-10-07')] })
     api.wipeAll.mockRejectedValueOnce(Object.assign(new Error('网络不通'), { step: 'meter_readings' }))
     api.upsertMeterNotes.mockResolvedValue(undefined)
-    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/一条数据都没删/)
+    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/云端数据未改动/)
     expect(api.upsertMeterNotes).toHaveBeenCalledWith([note('2026-10-07')])
   })
 })
@@ -2223,7 +2223,7 @@ describe('设置 → 参数', () => {
     store.useStore.setState({ prefs: [avg('7')] })
     api.wipeAll.mockRejectedValueOnce(Object.assign(new Error('网络不通'), { step: 'meter_readings' }))
     api.upsertPrefs.mockResolvedValue(undefined)
-    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/一条数据都没删/)
+    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/云端数据未改动/)
     expect(api.upsertPrefs).toHaveBeenCalledWith([avg('7')])
   })
 
@@ -2232,7 +2232,7 @@ describe('设置 → 参数', () => {
     store.useStore.setState({ prefs: [avg('7')] })
     api.wipeAll.mockResolvedValueOnce(undefined)
     api.importAll.mockRejectedValueOnce(new Error('网络不通')).mockResolvedValueOnce(undefined)
-    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/退回操作前/)
+    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/回退至操作前/)
     expect(api.importAll).toHaveBeenCalledTimes(2)
     expect(api.importAll.mock.calls[1][0].prefs).toEqual([avg('7')])
   })

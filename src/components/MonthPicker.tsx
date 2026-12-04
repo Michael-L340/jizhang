@@ -101,7 +101,7 @@ export function MonthPicker({ value, onChange, totals, allowAll }: Props) {
             className={`w-9 h-9 flex items-center justify-center rounded-full ${(inYear ? year <= minYear : yBase <= minYear) ? 'text-line' : 'text-muted active:bg-bg'}`}
             disabled={inYear ? year <= minYear : yBase <= minYear}
             onClick={() => (inYear ? setYear(year - 1) : setYBase(yBase - YEAR_GRID))}
-            aria-label={inYear ? '上一年' : '往前 12 年'}
+            aria-label={inYear ? '上一年' : '前12年'}
           >
             <Chevron dir="left" />
           </button>
@@ -114,7 +114,7 @@ export function MonthPicker({ value, onChange, totals, allowAll }: Props) {
                 setYBase(yearGridStart(year))
                 setLevel('year')
               }}
-              aria-label="选年份"
+              aria-label="选择年份"
             >
               {year}
               <span className="text-[10px] text-brand-ink font-semibold">⌃</span>
@@ -127,7 +127,7 @@ export function MonthPicker({ value, onChange, totals, allowAll }: Props) {
             className={`w-9 h-9 flex items-center justify-center rounded-full ${(inYear ? year >= curYear : yBase + YEAR_GRID - 1 >= curYear) ? 'text-line' : 'text-muted active:bg-bg'}`}
             disabled={inYear ? year >= curYear : yBase + YEAR_GRID - 1 >= curYear}
             onClick={() => (inYear ? setYear(year + 1) : setYBase(yBase + YEAR_GRID))}
-            aria-label={inYear ? '下一年' : '往后 12 年'}
+            aria-label={inYear ? '下一年' : '后12年'}
           >
             <Chevron dir="right" />
           </button>
@@ -195,7 +195,7 @@ export function MonthPicker({ value, onChange, totals, allowAll }: Props) {
                 setOpen(false)
               }}
             >
-              只看本月
+              本月
             </button>
             <button
               type="button"
@@ -221,7 +221,7 @@ export function MonthPicker({ value, onChange, totals, allowAll }: Props) {
               setOpen(false)
             }}
           >
-            回到本月
+            返回本月
           </button>
         </div>
         )}

@@ -278,7 +278,7 @@ describe('大额消费：打开近一年看到什么', () => {
     // 变异：删掉 empty 分支 → 取最大那笔时 list[0] 是 undefined，抛错，红
     const c = bigticket(inputOf([spend('2026-09-01', 30, 'dinner'), spend('2026-09-02', 499.99, 'big')], '2026-09-01', '2026-09-28'))
     expect(c.option).toBeNull()
-    expect(c.empty).toBe('这段时间没有 500 元以上的单笔')
+    expect(c.empty).toBe('所选时段无500元以上的单笔')
     expect(c.span).toBe('26.9')
     expect(c.note.endsWith('。')).toBe(true)
   })

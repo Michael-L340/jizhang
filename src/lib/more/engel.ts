@@ -19,7 +19,7 @@ export const ENGEL_MONTHS = 12
 export const FOOD_WORDS = ['餐', '饮', '吃', '饭', '早', '午', '晚', '宵', '外卖', '奶茶', '咖啡', '零食', '水果'] as const
 /** 纯函数量不到屏幕：没传宽度时按 393 宽的手机算（393 − 64 − 44，和统计页的兜底一致） */
 export const ENGEL_AXIS_W = 285
-export const ENGEL_TITLE = '吃饭占多少'
+export const ENGEL_TITLE = '餐饮占比'
 
 const TAP = '<div style="margin-top:5px;font-size:11px;opacity:.6">再点一下看流水 ›</div>'
 const RIGHT = 'float:right;margin-left:16px;font-weight:600'
@@ -135,7 +135,7 @@ export function overallShare(rows: EngelRow[]): number | null {
 export function engel(inp: MoreInput, axisWidth = ENGEL_AXIS_W): MoreChart {
   const { pick, rows } = engelRows(inp)
   const quoted = (pick?.names ?? []).map((n) => `「${n}」`).join('')
-  const how = '一级命中的整个大类都算，二级命中的只算它那一项；没有支出的月份线断开。12 个月平均按钱算：这 12 个月它的合计 ÷ 全部支出合计。转账、还白条、校准不算。'
+  const how = '一级命中的整个大类均计入，二级命中的仅计该项；无支出的月份不连线。12个月平均按金额加权：其12个月合计 ÷ 全部支出合计。转账、还白条、校准不计。'
   const base = {
     key: 'engel',
     // 标题固定：「自定义」清单和卡片上得是同一个名字，找不到「吃饭」时在说明里写清楚改看了什么
@@ -143,11 +143,11 @@ export function engel(inp: MoreInput, axisWidth = ENGEL_AXIS_W): MoreChart {
     // 不看时间段按钮：永远是到所选月份为止的 12 个月
     span: monthSpan(rows[0].ym, inp.ym),
     note: pick?.fallback
-      ? `没有名字像吃饭的支出分类（带「餐」「饮」「吃」「饭」「早」「午」「晚」「宵」「外卖」这类字），改看这 12 个月花得最多的${quoted}占全部支出的几成。${how}`
-      : `名字像吃饭的支出分类${quoted ? `（${quoted}）` : ''}每个月占全部支出的几成。${how}`,
+      ? `无餐饮类支出分类（名称含「餐」「饮」「吃」「饭」「早」「午」「晚」「宵」「外卖」等字），改为统计12个月支出最高的${quoted}占全部支出的比例。${how}`
+      : `餐饮类支出分类${quoted ? `（${quoted}）` : ''}每月占全部支出的比例。${how}`,
   }
-  if (rows.every((r) => r.total === 0)) return { ...base, option: null, empty: `这 ${ENGEL_MONTHS} 个月没有支出记录` }
-  if (!pick) return { ...base, option: null, empty: `这 ${ENGEL_MONTHS} 个月的支出都没记分类，算不出占比` }
+  if (rows.every((r) => r.total === 0)) return { ...base, option: null, empty: `所选${ENGEL_MONTHS}个月无支出记录` }
+  if (!pick) return { ...base, option: null, empty: `所选${ENGEL_MONTHS}个月支出均未分类，无法计算占比` }
 
   const cur = rows[rows.length - 1]
   const all = overallShare(rows)
@@ -155,7 +155,7 @@ export function engel(inp: MoreInput, axisWidth = ENGEL_AXIS_W): MoreChart {
   const curLabel = inp.ym === monthOf(inp.today) ? '本月' : `${+inp.ym.slice(5)}月`
   const tiles: MoreTile[] = [
     { label: curLabel, value: cur.rate === null ? '—' : pct(cur.rate) },
-    { label: `${ENGEL_MONTHS} 个月平均`, value: all === null ? '—' : pct(all) },
+    { label: `${ENGEL_MONTHS}个月平均`, value: all === null ? '—' : pct(all) },
   ]
 
   const keys = rows.map((r) => r.ym)
@@ -166,7 +166,7 @@ export function engel(inp: MoreInput, axisWidth = ENGEL_AXIS_W): MoreChart {
   const firstCat = inp.cats.find((c) => c.id === pick.ids[0])
   const firstRoot = firstCat?.parent_id ? inp.cats.find((c) => c.id === firstCat.parent_id) ?? firstCat : firstCat
   const color = categoryColor(firstRoot?.name ?? pick.names[0], 0)
-  const partName = pick.fallback ? pick.names[0] : pick.names.length === 1 ? pick.names[0] : '吃饭'
+  const partName = pick.fallback ? pick.names[0] : pick.names.length === 1 ? pick.names[0] : '餐饮'
   // 流水页：正好命中一个一级分类就筛到它；别的情况只能筛到「支出」。cat 必须带（流水页收到 cat 才重设筛选）
   const catQ = pick.rootId ? `type=expense&cat=${pick.rootId}` : 'type=expense&cat=all'
   // 没有支出的月份不跳：跳过去是一页空的流水
@@ -187,7 +187,7 @@ export function engel(inp: MoreInput, axisWidth = ENGEL_AXIS_W): MoreChart {
           return (
             [
               `${r.ym.slice(0, 4)}年${+r.ym.slice(5)}月`,
-              line('占比', r.rate === null ? '这个月没有支出' : pct(r.rate)),
+              line('占比', r.rate === null ? '当月无支出' : pct(r.rate)),
               line(esc(partName), `¥${fmtYuan(r.part)}`),
               line('全部支出', `¥${fmtYuan(r.total)}`),
             ].join('<br/>') + (onPoint(ps[0].dataIndex) ? TAP : '')

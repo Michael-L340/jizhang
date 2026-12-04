@@ -101,23 +101,23 @@ export function fmtDelay(hours: number): string {
 export function delay(inp: MoreInput): MoreChart {
   const s = delayStats(inp.txs, inp.start, inp.end)
   // 被当成导入、没算的有几笔，写在说明末尾：不写的话，导入过历史账的人看着「一共才记了 12 笔？」会以为算漏了
-  const importNote = s.imported ? `整批导入的 ${s.imported} 笔不算（同一分钟录入 ${IMPORT_BATCH} 笔以上的算导入）。` : ''
+  const importNote = s.imported ? `批量导入的${s.imported}笔不计（同一分钟录入${IMPORT_BATCH}笔以上视为导入）。` : ''
   const base = {
     key: 'delay',
     title: '补记延迟',
     span: rangeSpan(inp.start, inp.end, inp.today),
-    note: `这段时间的收入和支出，从账上那天中午 12 点（几点花的不知道，按中午估）到录入时刻隔了多久，当天上午记的算 0。拖过一天 = 隔了一整天以上才记（1 号的账 3 号及以后才记）。提前记的不算；转账、校准不算。${importNote}`,
+    note: `所选时段的收支，自账面日期中午12点（具体时间未知，按中午估算）至录入时刻的间隔，当天上午录入的计为0。延迟超1天 = 间隔一整天以上才录入（1日的账3日及以后录入）。提前录入的不计；转账、校准不计。${importNote}`,
     option: null,
   }
   if (s.n === 0 || s.meanHours === null) {
-    const why = s.skipped && s.imported ? '提前记的或整批导入的' : s.skipped ? '提前记的' : s.imported ? '整批导入的' : ''
-    const empty = why ? `这段时间的记录都是${why}，算不出延迟` : '这段时间没有收支记录'
+    const why = s.skipped && s.imported ? '提前录入或批量导入的' : s.skipped ? '提前录入的' : s.imported ? '批量导入的' : ''
+    const empty = why ? `所选时段的记录均为${why}，无法计算延迟` : '所选时段无收支记录'
     return { ...base, empty }
   }
   const tiles: MoreTile[] = [
     { label: '平均延迟', value: fmtDelay(s.meanHours) },
-    { label: '当天记的', value: `${Math.round((s.sameDay / s.n) * 100)}%` },
-    { label: '拖过一天的', value: `${s.late} 笔` },
+    { label: '当天录入', value: `${Math.round((s.sameDay / s.n) * 100)}%` },
+    { label: '延迟超1天', value: `${s.late} 笔` },
   ]
   return { ...base, tiles }
 }

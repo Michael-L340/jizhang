@@ -193,10 +193,10 @@ export function fixedChart(inp: MoreInput): MoreChart {
     title: '固定开销',
     // 这张图看的不是所选月份本身（这个月没过完就往前挪一个月），标题旁写清楚是哪三个月
     span: monthSpan(months[0], months[months.length - 1]),
-    note: `看最近三个过完的月份：同一个分类、同一个账户，三个月每月都有（每月不超过 ${FIXED_MAX_COUNT} 笔），每月最大的那一笔金额相差不超过 ${FIXED_PCT}%、日子相差不超过 ${FIXED_DAY_TOL} 天，就算固定开销。条上的数是三个月那一笔的月均，小方块是各条相加；转账、还白条、校准不算。`,
+    note: `取最近3个完整月份：同一分类、同一账户，3个月每月都有（每月不超过${FIXED_MAX_COUNT}笔），每月最大一笔金额相差不超过${FIXED_PCT}%、日期相差不超过${FIXED_DAY_TOL}天，即视为固定开销。条上数字为3个月该笔的月均，小方块为各条之和；转账、还白条、校准不计。`,
   }
   const r = findFixed(inp.txs, inp.cats, inp.accounts, months)
-  if (!r.items.length) return { ...base, option: null, empty: '没找到每月都固定出现的开销' }
+  if (!r.items.length) return { ...base, option: null, empty: '未发现每月固定出现的开销' }
 
   // 小方块 = 各条月均相加（用户拿条上的数加起来要对得上）
   const avgSum = r.items.reduce((s, it) => s + it.avg, 0)
@@ -224,7 +224,7 @@ export function fixedChart(inp: MoreInput): MoreChart {
           return [
             esc(it.fullName),
             line('账户', esc(it.accountName)),
-            ...it.monthly.map((v, i) => line(`${mName(months[i])} ${it.days[i]} 号`, yuan(v))),
+            ...it.monthly.map((v, i) => line(`${mName(months[i])}${it.days[i]}日`, yuan(v))),
             line('月均', yuan(it.avg)),
           ].join('<br/>')
         },

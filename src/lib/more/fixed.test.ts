@@ -171,7 +171,7 @@ describe('今天 9/29 打开（停在 9 月）', () => {
   it('提示框：房租那一行写全名、账户、三个月各几号多少和月均', () => {
     // 变异：提示框取 items[dataIndex + 1] → 红
     const s = opt(c).tooltip.formatter([{ dataIndex: 0 }])
-    for (const want of ['经常生活开支 · 房租', '中国银行', '6月 1 号', '7月 1 号', '8月 1 号', '¥3,500.00', '月均']) expect(s).toContain(want)
+    for (const want of ['经常生活开支 · 房租', '中国银行', '6月1日', '7月1日', '8月1日', '¥3,500.00', '月均']) expect(s).toContain(want)
     expect(s).not.toContain('9月')
   })
 
@@ -191,7 +191,7 @@ describe('审出来的三个场景（2026-09-29）', () => {
     const txs = [spend('2026-06-18', 2999, 'digital', 'boc'), spend('2026-07-20', 2699, 'digital', 'boc'), spend('2026-08-08', 2799, 'digital', 'boc')]
     const c = fixedChart(input(txs, '2026-09', '2026-09-29'))
     expect(c.option).toBeNull()
-    expect(c.empty).toBe('没找到每月都固定出现的开销')
+    expect(c.empty).toBe('未发现每月固定出现的开销')
   })
 
   it('天天一笔吃饭（每笔 30，月合计 900 / 930 / 930 很接近）→ 笔数超了，不算；每月正好 3 笔会员 → 还算', () => {
@@ -220,7 +220,7 @@ describe('审出来的三个场景（2026-09-29）', () => {
     const r = findFixed(txs, CATS, ACCOUNTS, fixedMonths('2026-09', '2026-09-29'))
     expect(r.items[0].monthly).toEqual([350000, 350000, 350000])
     expect(r.items[0].days).toEqual([1, 1, 1])
-    expect(opt(c).tooltip.formatter([{ dataIndex: 0 }])).toContain('7月 1 号')
+    expect(opt(c).tooltip.formatter([{ dataIndex: 0 }])).toContain('7月1日')
   })
 
   it('月底交房租：6/29、7/2（晚了几天）、8/1 → 按 30 天一圈，29 号和 2 号只差 3 天，算固定', () => {
@@ -296,7 +296,7 @@ describe('别的情况', () => {
     // 变异：删掉 empty 分支 → 红
     const c = fixedChart(input(BOOK.filter((t) => t.category_id === 'lunch'), '2026-09', '2026-09-29'))
     expect(c.option).toBeNull()
-    expect(c.empty).toBe('没找到每月都固定出现的开销')
+    expect(c.empty).toBe('未发现每月固定出现的开销')
     expect(c.tiles).toBeUndefined()
     expect(c.span).toBe('26.6–26.8')
     expect(c.note.endsWith('。')).toBe(true)

@@ -155,15 +155,15 @@ describe('环比涨跌榜', () => {
     // 变异：上个月是 0 时照样算百分比 → 「Infinity%」，红
     const o = opt(open(BOOK))
     const food = o.tooltip.formatter([{ dataIndex: 3 }])
-    expect(food).toContain('日常餐饮 · 未细分（没选二级的）')
+    expect(food).toContain('日常餐饮 · 未细分（未选二级）')
     expect(food).toMatch(/9月<\/span><span[^>]*>¥60\.00/)
     expect(food).toMatch(/8月<\/span><span[^>]*>¥20\.00/)
-    expect(food).toMatch(/多花<\/span><span[^>]*>¥40\.00/)
+    expect(food).toMatch(/增加<\/span><span[^>]*>¥40\.00/)
     expect(food).toMatch(/涨跌<\/span><span[^>]*>\+200%/)
     const bus = o.tooltip.formatter([{ dataIndex: 2 }])
     expect(bus).toContain('经常生活开支 · 通勤')
-    expect(bus).toContain('上个月没花')
-    expect(o.tooltip.formatter([{ dataIndex: 7 }])).toMatch(/少花<\/span><span[^>]*>¥1,000\.00/)
+    expect(bus).toContain('上月无支出')
+    expect(o.tooltip.formatter([{ dataIndex: 7 }])).toMatch(/减少<\/span><span[^>]*>¥1,000\.00/)
   })
 
   it('提示框：本来就没有二级的大类（意外开支、非经常生活消费）、未分类，第一行就是它的名字，不写「（没选二级的）」', () => {
@@ -250,10 +250,10 @@ describe('环比涨跌榜', () => {
     // 变异：多花那组用 `r.diff >= 0` → 午餐 +¥0 上榜，没走到这句话，红
     const none = open([tx({ type: 'income', amount: Y(5000), date: '2026-09-10', category_id: 'salary' }), tx({ type: 'transfer', amount: Y(300), date: '2026-09-11', to_account_id: 'jd' }), spend('2026-07-02', 50, 'lunch')])
     expect(none.option).toBeNull()
-    expect(none.empty).toBe('这个月和上个月都没有支出')
+    expect(none.empty).toBe('所选月份与上月均无支出')
     const same = open([spend('2026-08-02', 50, 'lunch'), spend('2026-09-20', 50, 'lunch')])
     expect(same.option).toBeNull()
-    expect(same.empty).toBe('和上个月比，每一类都花得一样多')
+    expect(same.empty).toBe('与上月相比各分类支出无变化')
   })
 
   it('柱子头上的字：带正负号，一百块以上写整数元，以下写到分（整数去掉「.00」）', () => {

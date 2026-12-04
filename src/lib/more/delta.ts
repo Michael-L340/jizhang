@@ -163,12 +163,12 @@ export function delta(inp: MoreInput, chartWidth = DELTA_CHART_W): MoreChart {
     key: 'delta',
     title: DELTA_TITLE,
     span: monthSpan(prevYm, ym),
-    note: '所选月份比上个月，按二级分类（没选二级的按大类）多花最多的五个在右、红色，少花最多的五个在左、绿色。转账、还白条、校准不算。',
+    note: '所选月份与上月相比，按二级分类（未选二级的按大类）增加最多的五项在右（红色），减少最多的五项在左（绿色）。转账、还白条、校准不计。',
   }
   const all = deltaRows(inp)
-  if (!all.some((r) => r.cur > 0 || r.prev > 0)) return { ...base, option: null, empty: '这个月和上个月都没有支出' }
+  if (!all.some((r) => r.cur > 0 || r.prev > 0)) return { ...base, option: null, empty: '所选月份与上月均无支出' }
   const board = deltaBoard(all)
-  if (!board.length) return { ...base, option: null, empty: '和上个月比，每一类都花得一样多' }
+  if (!board.length) return { ...base, option: null, empty: '与上月相比各分类支出无变化' }
 
   // 同名的二级（两个大类下都有「其他」）在轴上会分不清：撞名的那几行带上一级的名字。
   // 直接记在有二级的大类上的那一行写「日常餐饮·未细分」（和支出版图、流水页筛选标签同一个说法）：
@@ -180,7 +180,7 @@ export function delta(inp: MoreInput, chartWidth = DELTA_CHART_W): MoreChart {
   )
   // 提示框是 HTML，分类名是用户写的字：过 esc
   const full = (r: DeltaRow) =>
-    esc(r.parent ? `${r.parent} · ${r.name}` : r.direct ? `${r.name} · ${UNSPLIT_NAME}（没选二级的）` : r.name)
+    esc(r.parent ? `${r.parent} · ${r.name}` : r.direct ? `${r.name} · ${UNSPLIT_NAME}（未选二级）` : r.name)
 
   const R = axisHalf(board, labels, chartWidth)
   const curName = `${+ym.slice(5)}月`
@@ -204,8 +204,8 @@ export function delta(inp: MoreInput, chartWidth = DELTA_CHART_W): MoreChart {
           if (!r) return ''
           const line = (k: string, v: string) => `<span style="opacity:.75">${k}</span><span style="${RIGHT}">${v}</span>`
           const rows = [full(r), line(curName, `¥${fmtYuan(r.cur)}`), line(prevName, `¥${fmtYuan(r.prev)}`)]
-          rows.push(line(r.diff > 0 ? '多花' : '少花', `¥${fmtYuan(Math.abs(r.diff))}`))
-          rows.push(line('涨跌', r.prev > 0 ? `${r.diff > 0 ? '+' : ''}${Math.round((r.diff / r.prev) * 100)}%` : '上个月没花'))
+          rows.push(line(r.diff > 0 ? '增加' : '减少', `¥${fmtYuan(Math.abs(r.diff))}`))
+          rows.push(line('涨跌', r.prev > 0 ? `${r.diff > 0 ? '+' : ''}${Math.round((r.diff / r.prev) * 100)}%` : '上月无支出'))
           return rows.join('<br/>') + (onPoint(ps[0].dataIndex) ? TAP : '')
         },
       },
@@ -233,7 +233,7 @@ export function delta(inp: MoreInput, chartWidth = DELTA_CHART_W): MoreChart {
       },
       series: [
         {
-          name: '比上月',
+          name: '较上月',
           type: 'bar',
           barMaxWidth: 14,
           data: board.map((r) => {

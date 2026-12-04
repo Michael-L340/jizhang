@@ -80,7 +80,7 @@ export function OffsetPicker({
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
         </svg>
-        <input className="flex-1 min-w-0 bg-transparent outline-none text-sm" placeholder="搜备注、分类、账户、金额" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="flex-1 min-w-0 bg-transparent outline-none text-sm" placeholder="搜索备注、分类、账户、金额" value={q} onChange={(e) => setQ(e.target.value)} />
         {q ? (
           <button type="button" className="text-muted text-sm px-1" onClick={() => setQ('')}>
             清空
@@ -102,7 +102,7 @@ export function OffsetPicker({
         </div>
       )}
       <div className="rounded-xl border border-line overflow-hidden">
-        {rows.length === 0 ? <div className="text-sm text-muted text-center py-8">{q ? '没有找到' : `这一类还没有${sideName}`}</div> : null}
+        {rows.length === 0 ? <div className="text-sm text-muted text-center py-8">{q ? '无匹配结果' : `此分类暂无${sideName}`}</div> : null}
         {rows.slice(0, limit).map((t, i) => {
           const d = describeTx(t, accounts, categories)
           const taken = takenOf.get(t.id) ?? 0
@@ -136,7 +136,7 @@ export function OffsetPicker({
       </div>
       {rows.length > limit ? (
         <button type="button" className="w-full text-center text-xs text-brand-ink py-3" onClick={() => setLimit(limit + PAGE)}>
-          还有{rows.length - limit}笔 ›
+          剩余{rows.length - limit}笔 ›
         </button>
       ) : null}
     </Sheet>

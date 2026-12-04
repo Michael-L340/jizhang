@@ -17,7 +17,7 @@ import { esc } from './html'
 
 const KEY = 'radar'
 const TITLE = '支出大类对比'
-const NOTE = '实线是所选月份，虚线是上个月；只算没归档的一级支出分类。几条轴用同一把尺子，花得多的类就画得远。'
+const NOTE = '实线为所选月份，虚线为上月；仅统计未归档的一级支出分类。各轴刻度一致，支出越多离中心越远。'
 
 /** 少于这么多条轴画不成雷达图：两条轴是一根线，一条轴是一个点 */
 export const RADAR_MIN_AXES = 3
@@ -32,7 +32,7 @@ export function radarChart(inp: MoreInput): MoreChart {
   const axes = inp.cats
     .filter((c) => c.kind === 'expense' && c.parent_id === null && !c.is_archived)
     .sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  if (axes.length < RADAR_MIN_AXES) return { ...base, option: null, empty: '一级支出分类不到 3 个，画不成雷达图' }
+  if (axes.length < RADAR_MIN_AXES) return { ...base, option: null, empty: '一级支出分类少于3个，无法绘制雷达图' }
 
   const prevYm = shiftMonth(inp.ym, -1)
   // 二级算进它的一级、transfer / adjust / 收入不算：全交给 byCategory，和统计页饼图同一个口径
@@ -44,7 +44,7 @@ export function radarChart(inp: MoreInput): MoreChart {
   const cur = valuesOf(inp.ym)
   const prev = valuesOf(prevYm)
   const top = Math.max(...cur, ...prev)
-  if (top <= 0) return { ...base, option: null, empty: '这个月和上个月都没有支出' }
+  if (top <= 0) return { ...base, option: null, empty: '所选月份与上月均无支出' }
   const max = Math.ceil(top / RADAR_STEP) * RADAR_STEP
 
   const curName = monthLabel(inp.ym)

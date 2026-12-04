@@ -152,7 +152,7 @@ describe('电表读数（用户 2026-11-28：「如果还可以记录用电」�
     expect(makeMeterDraft({ id: '', reading: '1', date: '2026-11-27', time: '' }, 'm1', 'x', NOW).at).toBe(Date.parse('2026-11-27T10:32:00+08:00'))
   })
   it('读数不对、时间在以后 → 不能存（一分钟以内的钟差不拦）', () => {
-    expect(meterProblem(makeMeterDraft({ id: '', reading: '12345.678', date: '', time: '' }, 'm1', 'x', NOW), NOW)).toBe('读数不对，点开改一下')
+    expect(meterProblem(makeMeterDraft({ id: '', reading: '12345.678', date: '', time: '' }, 'm1', 'x', NOW), NOW)).toBe('读数有误，请修改')
     expect(meterProblem({ centi: 100, at: NOW + 3600_000 }, NOW)).toBe('时间不能晚于现在')
     expect(meterProblem({ centi: 100, at: NOW + 30_000 }, NOW)).toBeNull()
     expect(meterProblem({ centi: 100, at: null }, NOW)).toBeNull()
@@ -176,19 +176,19 @@ describe('记账卡片：和记一笔页同样的规矩', () => {
   })
   it('只说了一级：不选二级（或「不细分」）不能存', () => {
     const d = makeDraft(input({ parent: '意外开支' }), ctx, 'd1', 'id1')
-    expect(draftProblem(d, ctx)).toBe('选一下二级分类')
+    expect(draftProblem(d, ctx)).toBe('请选择二级分类')
     expect(draftProblem({ ...d, noChild: true }, ctx)).toBeNull()
     expect(draftProblem({ ...d, childId: 'fee' }, ctx)).toBeNull()
   })
   it('金额不对、分类对不上 → 不能存', () => {
-    expect(draftProblem(makeDraft(input({ parent: '日常开支', child: '午餐', amount: '两百五' }), ctx, 'd', 'i'), ctx)).toBe('金额不对，点开改一下')
-    expect(draftProblem(makeDraft(input({ parent: '不存在' }), ctx, 'd', 'i'), ctx)).toBe('选一下分类')
+    expect(draftProblem(makeDraft(input({ parent: '日常开支', child: '午餐', amount: '两百五' }), ctx, 'd', 'i'), ctx)).toBe('金额有误，请修改')
+    expect(draftProblem(makeDraft(input({ parent: '不存在' }), ctx, 'd', 'i'), ctx)).toBe('请选择分类')
   })
   it('转账：两头都要且不同；存成 transfer、没有分类', () => {
     const d = makeDraft(input({ kind: 'transfer', amount: 21, account: '微信', toAccount: '招商银行' }), ctx, 'd', 'tid')
     expect(draftProblem(d, ctx)).toBeNull()
     expect(draftToTx(d, ACCS, 'now')).toMatchObject({ id: 'tid', type: 'transfer', amount: 2100, account_id: 'wx', to_account_id: 'cmb', category_id: null, is_offset: null, hidden: null })
-    expect(draftProblem(makeDraft(input({ kind: 'transfer', amount: 21, account: '微信', toAccount: '微信' }), ctx, 'd', 'i'), ctx)).toBe('选一下从哪转到哪')
+    expect(draftProblem(makeDraft(input({ kind: 'transfer', amount: 21, account: '微信', toAccount: '微信' }), ctx, 'd', 'i'), ctx)).toBe('请选择转出、转入账户')
   })
   it('退款 = 收入 + 抵消，分类用支出那边的', () => {
     // 变异：catSideOf 不看 offset（退款去收入分类里找「午餐」）→ 红
@@ -201,7 +201,7 @@ describe('记账卡片：和记一笔页同样的规矩', () => {
     expect(draftToTx(d, ACCS, 'now')).toMatchObject({ account_id: 'hb', installments: 3 })
     const notCredit = makeDraft(input({ parent: '非经常生活消费', child: '数码电器', amount: 600, account: '微信', installments: 3 }), ctx, 'd', 'i')
     expect(notCredit.installments).toBe(1)
-    expect(draftProblem({ ...notCredit, installments: 3 }, ctx)).toBe('只有白条上的支出能分期')
+    expect(draftProblem({ ...notCredit, installments: 3 }, ctx)).toBe('仅白条支出可分期')
   })
   it('同一张卡片的流水 id 建卡时就定了（重试保存不会变两条）', () => {
     const d = makeDraft(input({ parent: '日常开支', child: '午餐' }), ctx, 'd', 'fixed-id')

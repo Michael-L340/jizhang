@@ -401,8 +401,8 @@ export function Entry() {
     }
     if (type === 'transfer' && (!fromId || !toId)) return '请选择账户'
     if (type === 'transfer' && fromId === toId) return '转出和转入账户不能相同'
-    if (onCredit && !instOk) return `分期期数要是 1 到 ${INST_MAX} 的整数`
-    if (onCredit && instOk && instN > cents) return '期数不能比金额的分数还多'
+    if (onCredit && !instOk) return `分期期数应为1–${INST_MAX}的整数`
+    if (onCredit && instOk && instN > cents) return '每期金额不能少于¥0.01'
     return null
   }
 
@@ -410,7 +410,7 @@ export function Entry() {
     // 编辑期间这条被另一台设备删了：editing 会变 null，再保存就会生成新 id
     // 插入一条重复记录。必须挡住并告知，不能静默改变语义。
     if (editId && !editing) {
-      showToast('这条记录已被删除')
+      showToast('此记录已被删除')
       nav(-1)
       return
     }
@@ -494,7 +494,7 @@ export function Entry() {
   }
 
   async function del() {
-    if (!editing || !window.confirm('删除这条记录？')) return
+    if (!editing || !window.confirm('删除此记录？')) return
     const ok = await removeTx(editing.id)
     if (ok) {
       showToast('已删除')
@@ -588,15 +588,15 @@ export function Entry() {
                   ✕
                 </button>
               </div>
-              {linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">之前已{linked.type === 'expense' ? '退' : '扣'}¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
-              {cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">超过{linkLeft < linked.amount ? '剩下' : '这一笔'}的¥{fmtYuan(Math.max(0, linkLeft))}，没输错？</div> : null}
+              {linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">此前已{linked.type === 'expense' ? '退' : '扣'}¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
+              {cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">超出{linkLeft < linked.amount ? '剩余' : '此笔'}¥{fmtYuan(Math.max(0, linkLeft))}，请核对</div> : null}
             </div>
           ) : (
             <button type="button" className="w-full rounded-xl bg-card border border-line px-3 py-2.5 mb-2 flex items-center justify-between text-sm" onClick={() => setPickOpen(true)}>
               <span>
                 抵哪一笔{linkSide === 'expense' ? '支出' : '收入'} <span className="text-muted">· 可不选</span>
               </span>
-              <span className="text-brand-ink">选 ›</span>
+              <span className="text-brand-ink">选择 ›</span>
             </button>
           )
         ) : null}
@@ -635,11 +635,11 @@ export function Entry() {
 
         {type === 'transfer' ? (
           <div className="mb-3">
-            <div className="text-xs text-muted mb-1">从</div>
+            <div className="text-xs text-muted mb-1">转出</div>
             <div className="mb-2">
               <AccountPicker assets={assets} credits={credits} value={fromId} onChange={setFromId} />
             </div>
-            <div className="text-xs text-muted mb-1">到</div>
+            <div className="text-xs text-muted mb-1">转入</div>
             <AccountPicker assets={assets} credits={credits} value={toId} onChange={setToId} exclude={fromId} preferred={mem.toId} />
           </div>
         ) : (
@@ -661,7 +661,7 @@ export function Entry() {
                 {/* 到期日由账户的还款日决定，不再是写死的「下个月」：京东 17 号的话
                     9/6 下单就是 9/17 到期。所以这行提示要跟着账户变。 */}
                 <div className="text-xs text-muted mb-1">
-                  分期{creditAcc?.repay_day ? ` · 每月${creditAcc.repay_day}号还款` : ''}
+                  分期{creditAcc?.repay_day ? ` · 每月${creditAcc.repay_day}日还款` : ''}
                 </div>
                 <ChipGroup options={INST_OPTS} value={inst} onChange={setInst} />
                 {inst === 'custom' ? (

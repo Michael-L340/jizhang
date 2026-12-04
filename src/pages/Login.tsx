@@ -26,7 +26,7 @@ export function Login() {
     <div className="flex-1 min-h-0 flex flex-col safe-top">
       <div className="app-main flex flex-col justify-center px-8">
         <div className="text-3xl font-bold mb-1">记账</div>
-        <div className="text-muted text-sm mb-8">只给自己用的账本</div>
+        <div className="text-muted text-sm mb-8">个人账本</div>
         {!configured ? (
           <div className="card p-4 text-sm text-expense">尚未配置数据库地址（VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY）。</div>
         ) : (

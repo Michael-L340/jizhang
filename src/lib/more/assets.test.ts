@@ -159,10 +159,10 @@ describe('别的时间段', () => {
     // 变异：去掉「没有资产账户」那句（落到下一句）→ 红
     const none = assetsChart(input(BOOK, { accounts: [jd] }))
     expect(none.option).toBeNull()
-    expect(none.empty).toBe('还没有资产账户')
+    expect(none.empty).toBe('暂无资产账户')
     const blank = assetsChart(input([]))
     expect(blank.option).toBeNull()
-    expect(blank.empty).toBe('这段时间资产账户都没有余额')
+    expect(blank.empty).toBe('所选时段资产账户均无余额')
     expect(blank.span).toBe('26.7–26.9')
     expect(blank.note.endsWith('。')).toBe(true)
     expect(blank.onPoint).toBeUndefined()

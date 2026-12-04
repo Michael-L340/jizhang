@@ -27,7 +27,7 @@ export const ROOT_NAME = '全部支出'
 /** 面包屑那条的高度（px）；图的下沿给它让出这么多再加 6 */
 const CRUMB_H = 20
 
-const NOTE = `标题旁那段时间里的支出，一块的面积就是花了多少。先看大类，点一个大类看它的二级，点底下的「${ROOT_NAME}」回到大类；块太小写不下的不写字，点一下看。直接记在大类上的算「未细分」。转账、还白条、校准不算。`
+const NOTE = `所选时段的支出，面积代表金额。先看大类，点击大类查看二级，点底部「${ROOT_NAME}」返回大类；块太小时不显示文字，点击查看。直接记在大类上的计入「未细分」。转账、还白条、校准不计。`
 
 const RIGHT = 'float:right;margin-left:16px;font-weight:600'
 
@@ -152,7 +152,7 @@ export function treemap(inp: MoreInput): MoreChart {
   const base = { key: 'treemap', title: TREEMAP_TITLE, span: rangeSpan(inp.start, inp.end, inp.today), note: NOTE }
   const tree = treeOf(inp)
   const total = tree.reduce((s, n) => s + n.cents, 0)
-  if (total <= 0) return { ...base, option: null, empty: '这段时间没有支出' }
+  if (total <= 0) return { ...base, option: null, empty: '所选时段无支出' }
 
   // 块上的字一段一格（ECharts 富文本），每格都声明好宽度：块里剩的地方放得下就整格画，放不下就整格不画——
   // zrender 对声明了宽度的格子就是这么处理的（parseText.js：声明了 width 又放不下 → token.text = ''），
@@ -235,7 +235,7 @@ export function treemap(inp: MoreInput): MoreChart {
           if (!x) return ''
           const line = (k: string, v: string) => `<span style="opacity:.75">${k}</span><span style="${RIGHT}">${v}</span>`
           // 提示框是 HTML，分类名是用户写的字：过 esc
-          const rows = [esc(x.parent ? `${x.parent.name} · ${x.name}` : x.name), line('金额', `¥${fmtYuan(x.cents)}`), line('占这段时间支出', pct(x.cents, total))]
+          const rows = [esc(x.parent ? `${x.parent.name} · ${x.name}` : x.name), line('金额', `¥${fmtYuan(x.cents)}`), line('占所选时段支出', pct(x.cents, total))]
           if (x.parent) rows.push(line(esc(`占${x.parent.name}`), pct(x.cents, x.parent.cents)))
           return rows.join('<br/>')
         },

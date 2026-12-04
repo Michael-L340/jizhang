@@ -70,7 +70,7 @@ describe('本月累计 vs 上月', () => {
     const c = open(BOOK, '2026-09', '2026-09-12')
     expect(c.key).toBe('race')
     // 变异：标题改回「本月累计 vs 上月」→ 红；base 不带 span → 红
-    expect(c.title).toBe('累计支出 vs 上月')
+    expect(c.title).toBe('累计支出对比上月')
     expect(c.span).toBe('26.9')
     const cur = opt(c).series[0]
     expect(cur.name).toBe('9月')
@@ -155,7 +155,7 @@ describe('本月累计 vs 上月', () => {
     const c = open(BOOK, '2026-09', '2026-09-12')
     const ps = opt(c).series.map((s, i) => ({ dataIndex: 11, marker: '', seriesName: s.name, value: s.data[11], seriesIndex: i }))
     // 12 号：9 月 170，8 月同期 300 → 少 130
-    expect(opt(c).tooltip.formatter(ps)).toContain('比8月同期少')
+    expect(opt(c).tooltip.formatter(ps)).toContain('较8月同期少')
     expect(opt(c).tooltip.formatter(ps)).toContain('¥130.00')
   })
 

@@ -52,13 +52,13 @@ export function backupHealth(at: string | null, now: string): BackupHealth {
 /** 设置页那一行字。三种状态各说各的话，用户不用自己去换算时间差 */
 export function backupLine(status: BackupStatus | null, now: string): string {
   const health = backupHealth(status?.at ?? null, now)
-  if (health === 'none' || !status) return '还没有过自动备份'
+  if (health === 'none' || !status) return '暂无自动备份记录'
   if (health === 'stale') {
     const days = Math.floor((Date.parse(now) - Date.parse(status.at)) / 86_400_000)
-    return `已 ${days} 天没有自动备份，去 GitHub 看看 Actions 是不是停了`
+    return `已${days}天未自动备份，请检查GitHub Actions是否停止运行`
   }
   const day = fmtDateRel(today(new Date(status.at)), today(new Date(now)))
-  return `上次自动备份：${day} ${fmtIsoTimeZh(status.at)}，${groupDigits(status.transactions)} 条`
+  return `上次自动备份：${day} ${fmtIsoTimeZh(status.at)}，共${groupDigits(status.transactions)}条`
 }
 
 /** 1234 → '1,234'。不用 toLocaleString：那东西的输出跟运行环境的 ICU 数据走，测不稳 */

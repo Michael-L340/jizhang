@@ -20,7 +20,7 @@ import type { MoreChart, MoreInput } from './types'
 
 const KEY = 'assets'
 const TITLE = '资产结构变化'
-const NOTE = '每月月底各资产账户的余额叠在一起，不扣白条欠款。某个账户余额为负（透支）时，那一块画在 0 线下面，提示框里的合计照减。'
+const NOTE = '每月末各资产账户余额堆叠显示，不扣除白条欠款。某账户余额为负（透支）时绘于零线以下，提示框中的合计照常扣减。'
 
 /** 纯函数量不到屏幕：没传宽度时按 393 宽的手机算（和统计页、白条卡的兜底一致） */
 export const ASSETS_AXIS_W = 285
@@ -67,9 +67,9 @@ export function assetsSeries(inp: Pick<MoreInput, 'txs' | 'accounts' | 'start' |
 
 export function assetsChart(inp: MoreInput, opts: AssetsOpts = {}): MoreChart {
   const base = { key: KEY, title: TITLE, span: monthSpan(monthOf(inp.start), monthOf(inp.end)), note: NOTE }
-  if (!splitAccounts(inp.accounts).assets.length) return { ...base, option: null, empty: '还没有资产账户' }
+  if (!splitAccounts(inp.accounts).assets.length) return { ...base, option: null, empty: '暂无资产账户' }
   const S = assetsSeries(inp, opts.colorOf)
-  if (!S.rows.length) return { ...base, option: null, empty: '这段时间资产账户都没有余额' }
+  if (!S.rows.length) return { ...base, option: null, empty: '所选时段资产账户均无余额' }
 
   const { keys, rows, total } = S
   const names = rows.map((r) => r.account.name)

@@ -79,19 +79,19 @@ describe('habits：打开「记账习惯」看到什么', () => {
     for (let i = 0; i < 4; i++) txs.push(tx('2026-09-05', 'transfer'))
     txs.push(tx('2026-09-06', 'adjust'))
     txs.push(tx('2026-08-31')) // 范围外
-    expect(tile(txs, '平均每天', { start: '2026-09-01', end: '2026-09-10' })).toBe('2.3 笔')
+    expect(tile(txs, '日均笔数', { start: '2026-09-01', end: '2026-09-10' })).toBe('2.3 笔')
   })
 
   it('范围的尾巴超过今天：只除到今天（今天 9/10，选 9/1–9/30，记了 20 笔 → 2.0 笔，不是 0.7）', () => {
     // 变异：去掉「end 截到 today」→ 除以 30 → 0.7 笔 → 红
     const txs = Array.from({ length: 20 }, (_, i) => tx(`2026-09-${String(1 + (i % 10)).padStart(2, '0')}`))
-    expect(tile(txs, '平均每天', { start: '2026-09-01', end: '2026-09-30', today: '2026-09-10' })).toBe('2.0 笔')
+    expect(tile(txs, '日均笔数', { start: '2026-09-01', end: '2026-09-30', today: '2026-09-10' })).toBe('2.0 笔')
   })
 
   it('整段范围都在未来 → 平均每天显示「—」', () => {
     // 变异：去掉 perDay 的 `if (days <= 0) return null` → 天数是负的，显示「0.0 笔」→ 红
     expect(perDay([], '2026-10-01', '2026-10-31', '2026-09-28')).toBeNull()
-    expect(tile([], '平均每天', { start: '2026-10-01', end: '2026-10-31' })).toBe('—')
+    expect(tile([], '日均笔数', { start: '2026-10-01', end: '2026-10-31' })).toBe('—')
   })
 
   it('本月（今天 9/10，8 月就开始记账了）：2 号花了两笔、5 号一笔、3 号只有收入 → 零支出 8 天', () => {
@@ -133,7 +133,7 @@ describe('habits：打开「记账习惯」看到什么', () => {
     expect(c.title).toBe('记账习惯')
     expect(c.option).toBeNull()
     expect(c.empty).toBeUndefined()
-    expect(c.tiles!.map((t) => t.label)).toEqual(['连续记账', '平均每天', '本月零支出'])
+    expect(c.tiles!.map((t) => t.label)).toEqual(['连续记账', '日均笔数', '本月零支出'])
   })
 })
 

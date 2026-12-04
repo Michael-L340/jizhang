@@ -138,7 +138,7 @@ export function Home() {
             disabled={syncing}
             onClick={() => void refresh()}
           >
-            {syncing ? '重试中' : '立刻重试'}
+            {syncing ? '重试中' : '重试'}
           </button>
         </div>
       ) : null}
@@ -189,7 +189,7 @@ export function Home() {
           </span>
           <span className="num">
             {power?.avg != null ? <span className="font-semibold">{fmtKwh(power.avg)}</span> : null}
-            {power?.avg != null ? ' 度 ' : power ? '— ' : '记一次读数 '}
+            {power?.avg != null ? ' 度 ' : power ? '— ' : '记录读数 '}
             <span className="text-muted">›</span>
           </span>
         </Link>
@@ -222,10 +222,10 @@ export function Home() {
         </div>
         {credits.length && (debt > 0 || dueTotal > 0 || overpaid > 0) ? (
           <Link to="/accounts" className="mt-2.5 pt-2.5 border-t border-line flex justify-between items-baseline text-xs">
-            <span className="text-muted">{debt > 0 || !overpaid ? '白条待还' : '白条多还'}</span>
+            <span className="text-muted">{debt > 0 || !overpaid ? '白条待还' : '白条余额'}</span>
             <span className="num">
               {debt > 0 ? <span className="text-expense font-medium">{fmtYuan(-debt)}</span> : <span className="text-income font-medium">{fmtYuan(overpaid)}</span>}
-              {dueTotal > 0 ? <span className="text-muted"> · 接下来要还 {fmtYuan(dueTotal)}</span> : null}
+              {dueTotal > 0 ? <span className="text-muted"> · 近期应还{fmtYuan(dueTotal)}</span> : null}
               <span className="text-brand-ink"> ›</span>
             </span>
           </Link>
@@ -240,7 +240,7 @@ export function Home() {
           </Link>
         </div>
         {agg.length === 0 ? (
-          <div className="text-sm text-muted py-6 text-center">本月还没有支出</div>
+          <div className="text-sm text-muted py-6 text-center">本月暂无支出</div>
         ) : (
           <div className="flex items-center gap-3">
             <div className="w-28 shrink-0">

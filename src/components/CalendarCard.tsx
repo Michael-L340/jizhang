@@ -69,11 +69,11 @@ export function CalendarCard({ txs, todayYmd }: { txs: readonly Transaction[]; t
         </div>
       </div>
       <div className="flex items-center justify-between mt-1 mb-2">
-        <button type="button" aria-label="往前" className={`w-8 h-8 -ml-2 flex items-center justify-center ${canPrev ? 'text-muted' : 'invisible'}`} disabled={!canPrev} onClick={() => shift(-1)}>
+        <button type="button" aria-label="上一页" className={`w-8 h-8 -ml-2 flex items-center justify-center ${canPrev ? 'text-muted' : 'invisible'}`} disabled={!canPrev} onClick={() => shift(-1)}>
           <Chevron d="M15 6l-6 6 6 6" />
         </button>
         <span className="text-xs text-muted num">{title}</span>
-        <button type="button" aria-label="往后" className={`w-8 h-8 -mr-2 flex items-center justify-center ${canNext ? 'text-muted' : 'invisible'}`} disabled={!canNext} onClick={() => shift(1)}>
+        <button type="button" aria-label="下一页" className={`w-8 h-8 -mr-2 flex items-center justify-center ${canNext ? 'text-muted' : 'invisible'}`} disabled={!canNext} onClick={() => shift(1)}>
           <Chevron d="M9 6l6 6-6 6" />
         </button>
       </div>

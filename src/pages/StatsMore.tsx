@@ -139,7 +139,7 @@ export function StatsMore() {
       ) : null}
 
       {charts.length === 0 ? (
-        <div className="card px-4 py-10 text-center text-sm text-muted">一张图都没开</div>
+        <div className="card px-4 py-10 text-center text-sm text-muted">暂无图表</div>
       ) : (
         charts.map((c) => <MoreCard key={c.key} c={c} onGo={go} />)
       )}
@@ -147,15 +147,15 @@ export function StatsMore() {
       {/* 第二批十张默认都不显示，右上角「自定义」不起眼，翻到底告诉一声还有几张（N = 0 不显示） */}
       {groups.off.length > 0 ? (
         <button type="button" className="w-full py-3 text-center text-[13px] text-muted active:opacity-70" onClick={() => setCustomOpen(true)}>
-          还有{groups.off.length}张 · <span className="text-brand-ink">自定义 ›</span>
+          另有{groups.off.length}张 · <span className="text-brand-ink">自定义 ›</span>
         </button>
       ) : null}
 
       <RangeSheet open={rangeOpen} value={range} earliest={earliest} onChange={setRange} onClose={() => setRangeOpen(false)} />
 
       <Sheet open={customOpen} onClose={() => setCustomOpen(false)} title="自定义">
-        <PanelGroup label="显示中" keys={groups.on} on onSwitch={(k) => save(switchKey(layout, k))} onMove={(k, d) => save(moveShown(layout, k, d))} />
-        <PanelGroup label="没显示" keys={groups.off} on={false} onSwitch={(k) => save(switchKey(layout, k))} />
+        <PanelGroup label="已显示" keys={groups.on} on onSwitch={(k) => save(switchKey(layout, k))} onMove={(k, d) => save(moveShown(layout, k, d))} />
+        <PanelGroup label="未显示" keys={groups.off} on={false} onSwitch={(k) => save(switchKey(layout, k))} />
         <button type="button" className="w-full mt-3 py-2.5 rounded-xl bg-bg text-sm text-muted" onClick={() => save(defaultLayout())}>
           恢复默认
         </button>
@@ -187,7 +187,7 @@ function PanelGroup({
         {label} · {keys.length}
       </div>
       {keys.length === 0 ? (
-        <div className="text-[13px] text-muted py-2">{on ? '一张都没开' : '全都打开了'}</div>
+        <div className="text-[13px] text-muted py-2">{on ? '暂无' : '已全部显示'}</div>
       ) : (
         <div className="flex flex-col">
           {keys.map((k, i) => {
@@ -202,7 +202,7 @@ function PanelGroup({
                   <>
                     <button
                       type="button"
-                      aria-label={`「${title}」往上挪`}
+                      aria-label={`「${title}」上移`}
                       disabled={i === 0}
                       className="w-9 h-9 flex items-center justify-center rounded-full text-muted active:bg-bg disabled:opacity-25"
                       onClick={() => onMove(k, -1)}
@@ -211,7 +211,7 @@ function PanelGroup({
                     </button>
                     <button
                       type="button"
-                      aria-label={`「${title}」往下挪`}
+                      aria-label={`「${title}」下移`}
                       disabled={i === keys.length - 1}
                       className="w-9 h-9 flex items-center justify-center rounded-full text-muted active:bg-bg disabled:opacity-25"
                       onClick={() => onMove(k, 1)}

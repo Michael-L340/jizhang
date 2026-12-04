@@ -283,7 +283,7 @@ describe('统计页接线（源码守卫）', () => {
     expect(src).toContain('plotCats.map((c) => capSeries(')
     expect(src).toContain('capStack(plotCats.map(')
     expect(src.match(/\.\.\.minusNotes\(ps\)/g)?.length).toBe(3)
-    expect(src).toContain("'退款比花的多'")
+    expect(src).toContain("'退款超出支出'")
   })
 
   it('堆叠提示框的分隔线不夹在 <br/> 中间、颜色看得见（2026-11-03：「日常」和「合计」之间空一大块）', () => {

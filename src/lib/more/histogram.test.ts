@@ -74,7 +74,7 @@ describe('histogram：打开「单笔多大」看到什么', () => {
     expect(o.series[0].data.map((v) => fmt({ value: v }))).toEqual(['2 笔', '', '', '', '', '1 笔'])
     expect(o.color).toEqual([CHART.expense])
     expect(c.key).toBe('histogram')
-    expect(c.title).toBe('单笔多大')
+    expect(c.title).toBe('单笔金额分布')
   })
 
   it('下面的小方块是最大的五笔：大的在前，写日期 + 分类（有备注带备注）和金额；分类查不到写「未分类」；点一下跳那天的流水', () => {
@@ -100,7 +100,7 @@ describe('histogram：打开「单笔多大」看到什么', () => {
       { label: '9/5 日常餐饮', value: '¥128.00', go: 'ym=2026-09&date=2026-09-05&cat=all' },
       { label: '9/7 午餐', value: '¥33.00', go: 'ym=2026-09&date=2026-09-07&cat=all' },
     ])
-    expect(c.note).toContain('下面几格是最大的几笔')
+    expect(c.note).toContain('下方为金额最大的几笔')
   })
 
   it('每月 1 号交一次房租、范围近一年：最大五笔里的几格房租分得出是哪几个月，各跳各的那天', () => {

@@ -76,21 +76,21 @@ describe('白条：打开看到什么，时间往前走', () => {
     expect(v.ch.span).toBe('26.7–26.9')
     expect(v.months).toEqual(['26.7', '26.8', '26.9'])
     expect(v.debt).toEqual([0, 0, 70000])
-    expect(v.tiles).toEqual({ 本期该还: '¥500.00', 欠款合计: '¥700.00' })
+    expect(v.tiles).toEqual({ 本期应还: '¥500.00', 欠款合计: '¥700.00' })
   })
 
   it('10/20 再看（一分没还）：京东 9/17、10/17 两期逾期 + 11/17 本期，花呗 10/1 逾期，本期该还 700', () => {
     // 变异：dueNow 的 today 传 inp.end 以外的东西（比如 inp.start）→ 红
     const v = view(input(ledger(), '2026-10-20'))
     expect(v.debt).toEqual([0, 0, 70000, 70000])
-    expect(v.tiles).toEqual({ 本期该还: '¥700.00', 欠款合计: '¥700.00' })
+    expect(v.tiles).toEqual({ 本期应还: '¥700.00', 欠款合计: '¥700.00' })
   })
 
   it('10/25 还京东 600、10/26 再看：京东这期还完了（本期该还只剩花呗 100），欠款合计 100', () => {
     // 变异：本期该还用 creditBill.total 代替 left → 红（京东 11/17 那行已还清但还留在 rows 里，会多出 200）
     const v = view(input([...ledger(), repay('2026-10-25', 60000, 'jd')], '2026-10-26'))
     expect(v.debt).toEqual([0, 0, 70000, 10000])
-    expect(v.tiles).toEqual({ 本期该还: '¥100.00', 欠款合计: '¥100.00' })
+    expect(v.tiles).toEqual({ 本期应还: '¥100.00', 欠款合计: '¥100.00' })
   })
 
   it('月底 / 月初的边界：9/30 下的单算九月底，10/1 下的单算十月底', () => {
@@ -103,7 +103,7 @@ describe('白条：打开看到什么，时间往前走', () => {
     // 变异：欠款改成 −(几家余额之和) → 红（会算成 200）
     const v = view(input([repay('2026-09-01', 10000, 'jd'), tx('2026-09-10', 'expense', 30000, 'hb')], '2026-09-20'))
     expect(v.debt).toEqual([0, 0, 30000])
-    expect(v.tiles).toEqual({ 本期该还: '¥300.00', 欠款合计: '¥300.00' })
+    expect(v.tiles).toEqual({ 本期应还: '¥300.00', 欠款合计: '¥300.00' })
   })
 
   it('退款（收入记在白条上）会冲掉欠款；银行之间转账和白条无关', () => {
@@ -119,7 +119,7 @@ describe('白条：什么时候不画', () => {
     // 变异：去掉 credits.length 判断 → 红（空状态会落到「白条没有欠款」那句，可人家根本没开白条）
     const ch = creditChart({ ...input([tx('2026-09-02', 'expense', 100, 'boc')], '2026-09-20'), accounts: [boc, wx] })
     expect(ch.option).toBeNull()
-    expect(ch.empty).toBe('还没有白条账户')
+    expect(ch.empty).toBe('暂无白条账户')
   })
 
   it('有白条账户但一直是 0（只在银行之间转账、用银行卡买东西）→ 空状态', () => {
@@ -135,7 +135,7 @@ describe('白条：什么时候不画', () => {
     const v = view(input([tx('2026-09-10', 'expense', 10000, 'hb')], '2026-09-20', { start: '2026-01-01', end: '2026-03-31' }))
     expect(v.ch.option).not.toBeNull()
     expect(v.debt).toEqual([0, 0, 0])
-    expect(v.tiles).toEqual({ 本期该还: '¥100.00', 欠款合计: '¥100.00' })
+    expect(v.tiles).toEqual({ 本期应还: '¥100.00', 欠款合计: '¥100.00' })
   })
 })
 

@@ -77,11 +77,11 @@ export function habits(input: MoreInput): MoreChart {
     title: '记账习惯',
     // 标题旁写的是「平均每天」那段时间；连续记账永远数到今天、零支出的月份写在它自己的格子上
     span: rangeSpan(start, end, today),
-    note: '连续记账：从今天往前数、每天至少记了一笔收入、支出或转账（校准不算；今天还没记就从昨天数）。平均每天：这段时间收入和支出的笔数 ÷ 天数，算到今天。零支出：这个月开始记账以后、到今天为止一笔支出都没有的天数。',
+    note: '连续记账：自今日向前，每天至少一笔收入、支出或转账（不含校准；今日未记则从昨日起算）。日均笔数：所选时段收支笔数 ÷ 天数，截至今日。零支出：所选月份开始记账后至今无支出的天数。',
     option: null,
     tiles: [
       { label: '连续记账', value: `${streak} 天` },
-      { label: '平均每天', value: avg === null ? '—' : `${avg.toFixed(1)} 笔` },
+      { label: '日均笔数', value: avg === null ? '—' : `${avg.toFixed(1)} 笔` },
       { label: zeroLabel, value: zero.of === 0 ? '—' : `${zero.days} 天` },
     ],
   }

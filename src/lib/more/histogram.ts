@@ -78,12 +78,12 @@ export function histogram(input: MoreInput): MoreChart {
   const h = histogramOf(input.txs, input.start, input.end)
   const base = {
     key: 'histogram',
-    title: '单笔多大',
+    title: '单笔金额分布',
     span: rangeSpan(input.start, input.end, input.today),
-    note: '这段时间每一笔支出按金额（元）分档，柱子上是笔数；正好 20 元算「20–50」，以此类推。下面几格是最大的几笔，点一下看那天的流水。',
+    note: '所选时段每笔支出按金额（元）分档，柱上为笔数；区间含下限（20元计入「20–50」）。下方为金额最大的几笔，点击查看当日流水。',
   }
   const n = h.count.reduce((s, v) => s + v, 0)
-  if (n === 0) return { ...base, option: null, empty: '这段时间没有支出' }
+  if (n === 0) return { ...base, option: null, empty: '所选时段无支出' }
 
   const byId = new Map(input.cats.map((c) => [c.id, c]))
   // cat=all：流水页收到 cat 才会重设筛选，不带的话上次留下的分类筛选会把这一笔筛掉
@@ -101,7 +101,7 @@ export function histogram(input: MoreInput): MoreChart {
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0]?.dataIndex ?? 0
           const head = `${BUCKETS[i].label} 元`
-          return h.count[i] ? `${head}<br/>${h.count[i]} 笔 · 合计 ¥${fmtYuan(h.cents[i])}` : `${head}<br/>没有`
+          return h.count[i] ? `${head}<br/>${h.count[i]} 笔 · 合计 ¥${fmtYuan(h.cents[i])}` : `${head}<br/>无`
         },
       },
       grid: { left: 4, right: 8, top: 22, bottom: 0, containLabel: true },

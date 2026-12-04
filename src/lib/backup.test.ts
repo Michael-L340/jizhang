@@ -43,27 +43,27 @@ describe('backupHealth', () => {
 
 describe('backupLine', () => {
   it('没备份过就直说', () => {
-    expect(backupLine(null, '2026-09-05T02:00:00.000Z')).toBe('还没有过自动备份')
+    expect(backupLine(null, '2026-09-05T02:00:00.000Z')).toBe('暂无自动备份记录')
   })
 
   it('正常时报出北京时间和条数，条数带千位分隔', () => {
     // 01:37 是备份脚本的固定时间（北京时间）。UTC 是前一天 17:37 —— 直接拿
     // toISOString 切日期会显示成「昨天 17:37」，用户对不上号
-    expect(backupLine({ at: '2026-09-04T17:37:00.000Z', transactions: 1234 }, '2026-09-05T02:00:00.000Z')).toBe('上次自动备份：今天 01:37，1,234 条')
+    expect(backupLine({ at: '2026-09-04T17:37:00.000Z', transactions: 1234 }, '2026-09-05T02:00:00.000Z')).toBe('上次自动备份：今天 01:37，共1,234条')
   })
 
   it('跨北京日界：UTC 还是 9 月 4 日，北京已经是 5 日 00:00', () => {
     // 用 UTC 算日子的写法在这里会显示「昨天 16:00」，两个字段全错
-    expect(backupLine({ at: '2026-09-04T16:00:00.000Z', transactions: 5 }, '2026-09-05T02:00:00.000Z')).toBe('上次自动备份：今天 00:00，5 条')
+    expect(backupLine({ at: '2026-09-04T16:00:00.000Z', transactions: 5 }, '2026-09-05T02:00:00.000Z')).toBe('上次自动备份：今天 00:00，共5条')
   })
 
   it('昨天跑的说「昨天」', () => {
-    expect(backupLine({ at: '2026-09-03T17:37:00.000Z', transactions: 900 }, '2026-09-05T02:00:00.000Z')).toBe('上次自动备份：昨天 01:37，900 条')
+    expect(backupLine({ at: '2026-09-03T17:37:00.000Z', transactions: 900 }, '2026-09-05T02:00:00.000Z')).toBe('上次自动备份：昨天 01:37，共900条')
   })
 
   it('停了就说停了几天，并指到 GitHub Actions', () => {
     // 「上次备份：8月30日」用户得自己掰指头算。直接说「已 3 天」
-    expect(backupLine({ at: '2026-09-02T01:00:00.000Z', transactions: 1234 }, '2026-09-05T02:00:00.000Z')).toBe('已 3 天没有自动备份，去 GitHub 看看 Actions 是不是停了')
+    expect(backupLine({ at: '2026-09-02T01:00:00.000Z', transactions: 1234 }, '2026-09-05T02:00:00.000Z')).toBe('已3天未自动备份，请检查GitHub Actions是否停止运行')
   })
 })
 

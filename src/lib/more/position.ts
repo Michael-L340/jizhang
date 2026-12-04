@@ -19,7 +19,7 @@ import { alignDays } from './race'
 import { monthSpan } from './span'
 import type { MoreChart, MoreInput, MoreTile } from './types'
 
-export const POSITION_TITLE = '所选月份在历史里的位置'
+export const POSITION_TITLE = '历史同期对比'
 /** 往前比几个月 */
 export const HISTORY_MONTHS = 12
 /** x 轴 1..31 号 */
@@ -93,23 +93,23 @@ export function positionChart(inp: MoreInput): MoreChart {
     key: 'position',
     title: POSITION_TITLE,
     span: monthSpan(first, ym),
-    note: `灰线是往前 ${HISTORY_MONTHS} 个月（还没开始记账的月份不算）每个月按几号累计花了多少，红线是所选月份。「同期」按几号对齐，所选月份到了月底就和整月比；名次从花得多的往下数。转账、还白条、校准不算。`,
+    note: `灰线为前${HISTORY_MONTHS}个月（未开始记账的月份不计）各月按日累计支出，红线为所选月份。「同期」按日期对齐，所选月份到月末则与整月对比；排名按支出从高到低。转账、还白条、校准不计。`,
   }
-  if (!P.history.length) return { ...base, option: null, empty: '往前还没有记过账的月份，没得比' }
+  if (!P.history.length) return { ...base, option: null, empty: '暂无可对比的历史月份' }
   const monthTotal = (a: (number | null)[]) => a.reduce<number>((m, v) => Math.max(m, v ?? 0), 0)
   if (monthTotal(P.cur) <= 0 && P.history.every((h) => monthTotal(h.full) <= 0)) {
-    return { ...base, option: null, empty: '这几个月没有支出记录' }
+    return { ...base, option: null, empty: '各月均无支出记录' }
   }
 
   const isNow = ym === monthOf(inp.today)
   const curName = `${+ym.slice(5)}月`
-  const histName = `往前 ${P.history.length} 个月`
+  const histName = `前${P.history.length}个月`
   // 标签要短：三格排一行，一格才一百来 px，「6 个月同期中位数」「排第几（从高到低）」在手机上被截掉（审阅 #12）。
   // 比了几个月看标题旁的区间和「第 4 / 7」的分母；从高到低写在底下那行字里
   const tiles: MoreTile[] = [
-    { label: isNow ? `${curName}到今天` : `${curName}整月`, value: yuan(P.now) },
+    { label: isNow ? `${curName}截至今日` : `${curName}整月`, value: yuan(P.now) },
     { label: '同期中位数', value: P.median === null ? '—' : yuan(P.median) },
-    { label: '名次', value: `第 ${P.rank} / ${P.history.length + 1}` },
+    { label: '排名', value: `第 ${P.rank} / ${P.history.length + 1}` },
   ]
 
   // 点哪一号跳所选月份那一天的流水（同「累计支出 vs 上月」race.ts）。x 轴固定 31 格：这个月没有的那几号、
@@ -159,7 +159,7 @@ export function positionChart(inp: MoreInput): MoreChart {
           const i = ps[0].dataIndex
           const d = i + 1
           const line = (k: string, v: string) => `<span style="opacity:.75">${k}</span><span style="${RIGHT}">${v}</span>`
-          const rows = [`${d} 号`]
+          const rows = [`${d}日`]
           const c = P.cur[i]
           if (c !== null && c !== undefined) rows.push(line(curName, yuan(c)))
           // 这一号往前每个月累计了多少：所选月份有这一号就按「同期」的规矩（和下面三个小数字一个算法）；

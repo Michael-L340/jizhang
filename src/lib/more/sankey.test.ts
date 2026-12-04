@@ -123,7 +123,7 @@ describe('钱的流向：打开看到什么', () => {
     expect(ch.option).toBeNull()
     expect(ch.empty).toBeTruthy()
     expect(ch.key).toBe('sankey')
-    expect(ch.title).toBe('钱的流向')
+    expect(ch.title).toBe('资金流向')
   })
 
   it('提示框里是元：¥1,234.56，线上写「源 → 目标」全名', () => {

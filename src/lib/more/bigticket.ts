@@ -120,10 +120,10 @@ export function bigticket(inp: MoreInput, chartWidth = BIGTICKET_CHART_W): MoreC
     key: 'bigticket',
     title: '大额消费',
     span: rangeSpan(start, end, inp.today),
-    note: '这段时间每一笔 500 元及以上的支出（正好 500 也算），一笔一个圈，圈的面积跟金额成正比，颜色是它的一级分类。白条分期按下单那天整笔算；转账、还白条、校准不算。',
+    note: '所选时段每笔500元及以上的支出（含500元），一笔一个圆，面积与金额成正比，颜色为其一级分类。白条分期按下单日整笔计；转账、还白条、校准不计。',
   }
   const list = bigTickets(inp.txs, start, end)
-  if (!list.length) return { ...base, option: null, empty: '这段时间没有 500 元以上的单笔' }
+  if (!list.length) return { ...base, option: null, empty: '所选时段无500元以上的单笔' }
 
   const byId = new Map(inp.cats.map((c) => [c.id, c]))
   // 颜色按一级分类：名字认得的用固定色，认不出来的按「这几笔里谁的合计大」排名次取备用色（和饼图同一个发法）

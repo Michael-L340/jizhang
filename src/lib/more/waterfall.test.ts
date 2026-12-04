@@ -70,7 +70,7 @@ describe('钱去哪了', () => {
     const c = open(SEPT)
     expect(c.key).toBe('waterfall')
     // 变异：标题改回「这个月的钱去哪了」→ 红；base 不带 span → 红
-    expect(c.title).toBe('钱去哪了')
+    expect(c.title).toBe('收支结余')
     expect(c.span).toBe('26.9')
     expect(opt(c).xAxis.data).toEqual(['收入', '日常餐饮', '娱乐', '未分类', '结余'])
     expect(opt(c).series[1].data.map((b) => b.value)).toEqual([5000, 1200, 300, 100, 3400])
@@ -220,7 +220,7 @@ describe('钱去哪了', () => {
     // 变异：结余的储蓄率除以支出 → 3400 ÷ 1600 = 213% → 红
     const over = opt(open([earn('2026-09-01', 1000), spend('2026-09-02', 800, 'lunch'), spend('2026-09-03', 500, 'game')]))
     const game = over.tooltip.formatter([{ dataIndex: 2 }])
-    expect(game).toContain('扣完还剩')
+    expect(game).toContain('>剩余</span>')
     expect(game).toContain('-¥300.00')
     const net = over.tooltip.formatter([{ dataIndex: 3 }])
     expect(net).toContain('-¥300.00')

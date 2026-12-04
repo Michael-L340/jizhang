@@ -110,10 +110,10 @@ export function calendar(inp: MoreInput, chartWidth = CALENDAR_CHART_W): MoreCha
     key: 'calendar',
     title: '消费日历',
     span: monthSpan(monthOf(start), inp.ym),
-    note: `到所选月份为止的 ${CALENDAR_MONTHS} 个月，每天花了多少，越红花得越多。花得最多的那 5% 的日子（比如交房租）都按最红画；转账、还白条、校准不算。`,
+    note: `截至所选月份的${CALENDAR_MONTHS}个月每日支出，颜色越深金额越高。支出最高的5%日期（如交房租）均按最深色显示；转账、还白条、校准不计。`,
   }
   const days = dailyExpense(inp)
-  if (!days.length) return { ...base, option: null, empty: `这 ${CALENDAR_MONTHS} 个月没有支出记录` }
+  if (!days.length) return { ...base, option: null, empty: `所选${CALENDAR_MONTHS}个月无支出记录` }
 
   const labels = new Map(monthLabels(inp.ym, chartWidth).map((l) => [l.ym, l]))
   // 图上的数字一律是元（和统计页一样），跳转和换算只认 days 里的分

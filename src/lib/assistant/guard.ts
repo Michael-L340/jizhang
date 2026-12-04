@@ -7,5 +7,5 @@ export const OUTER_FORBIDDEN = ['隐藏', '藏起来', '藏起', '里页面', '�
 
 export function safeReply(text: string, mode: Mode): string {
   if (mode === 'inner') return text
-  return OUTER_FORBIDDEN.some((w) => text.includes(w)) ? '这个我帮不上，换个问题试试？' : text
+  return OUTER_FORBIDDEN.some((w) => text.includes(w)) ? '无法回答此问题，请换个问题。' : text
 }

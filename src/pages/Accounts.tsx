@@ -296,9 +296,9 @@ export function Accounts() {
   const alloc = useMemo(() => {
     if (!bill || editingRepay || !repayCents || repayCents <= 0 || coverAll) return ''
     const { hits, extra } = previewRepay(bill, repayCents)
-    if (!hits.length) return extra > 0 ? `没有要还的，${fmtYuan(extra, { symbol: true })}存成余额` : ''
-    const parts = hits.map((h) => `${mmdd(h.due.date)} ${fmtYuan(h.amount, { symbol: true })}`)
-    return `抵${parts.join('、')}${extra > 0 ? `，余${fmtYuan(extra, { symbol: true })}存成余额` : ''}`
+    if (!hits.length) return extra > 0 ? `无待还，${fmtYuan(extra, { symbol: true })}计入余额` : ''
+    const parts = hits.map((h) => `${mmdd(h.due.date)}期${fmtYuan(h.amount, { symbol: true })}`)
+    return `抵${parts.join('、')}${extra > 0 ? `，超出${fmtYuan(extra, { symbol: true })}计入余额` : ''}`
   }, [bill, editingRepay, repayCents, coverAll])
   // 勾了单又多付、选「顶到下一期」：多出来的超过往后全部欠款时，剩下的存成余额，要说一声
   const aheadExtra = useMemo(() => {
@@ -356,7 +356,7 @@ export function Accounts() {
       setRepayInput(null)
     }
     setMenuRow(null)
-    showToast(v === 1 ? '已算下一期' : v === 0 ? '这单算本期' : '改回没定', async () => {
+    showToast(v === 1 ? '已算下一期' : v === 0 ? '此单算本期' : '已恢复默认', async () => {
       const cur = useStore.getState().transactions.find((t) => t.id === raw.id)
       if (cur) await editTx({ ...cur, due_shift: before })
     })
@@ -440,14 +440,14 @@ export function Accounts() {
       setPicked((prev) => new Set([...prev].filter((k) => k !== keyOf(r))))
       setRepayInput(null)
     }
-    showToast(`划到「已经付过了」，欠款少了 ¥${fmtYuan(owe)}`, async () => {
+    showToast(`已移至「已经付过了」，欠款减少¥${fmtYuan(owe)}`, async () => {
       if (await removeTx(t.id)) {
         // 撤销 = 回到点之前：原来勾着的照样勾上（弹层已经去改还款、换了白条、关了的话不动勾选和金额框）
         if (samePanel(credit.id)) {
           if (wasPicked) setPicked((prev) => new Set(prev).add(keyOf(r)))
           setRepayInput(null)
         }
-        showToast('撤销了')
+        showToast('已撤销')
       }
     })
   }
@@ -465,7 +465,7 @@ export function Accounts() {
       for (const m of marks) ok = (await removeTx(m.id)) && ok
       setBusy(false)
       const extra = r.dupes.length
-      if (ok) showToast(extra ? `已撤销（含旧版多记的${extra}条）` : '撤销了「已经付过了」，这一期回到没还', async () => {
+      if (ok) showToast(extra ? `已撤销（含旧版多记的${extra}条）` : '已撤销「已经付过了」，此期恢复为待还', async () => {
         for (const m of marks) await addTx(m)
       })
       return
@@ -482,7 +482,7 @@ export function Accounts() {
     for (const d of ok ? diffs : []) await removeTx(d.id)
     setBusy(false)
     if (!ok) return
-    showToast(t.type === 'adjust' ? '撤销了「已经付过了」，这单回到没还' : `删掉了 ${mmdd(t.date)} 那笔 ¥${fmtYuan(t.amount)} 的还款，这单回到没还`, async () => {
+    showToast(t.type === 'adjust' ? '已撤销「已经付过了」，此单恢复为待还' : `已删除${mmdd(t.date)}的还款¥${fmtYuan(t.amount)}，此单恢复为待还`, async () => {
       if (await addTx(t)) for (const d of diffs) await addTx(d)
     })
   }
@@ -505,7 +505,7 @@ export function Accounts() {
     const t = editingRepay
     if (!t) return
     const n = t.settles?.length ?? 0
-    if (!window.confirm(`删掉 ${t.date} 这笔 ¥${fmtYuan(t.amount)} 的还款？${n ? `被它结清的 ${n} 单会回到账单里。` : ''}`)) return
+    if (!window.confirm(`删除${t.date}的还款¥${fmtYuan(t.amount)}？${n ? `其结清的${n}单将恢复为待还。` : ''}`)) return
     // 挂在它上面的差额校准一起删：留着就成了一条没头没尾的校准
     const diffs = creditTarget2 ? diffsOf(t.id, creditTarget2) : []
     setBusy(true)
@@ -514,11 +514,11 @@ export function Accounts() {
     setBusy(false)
     if (!ok) return
     setCreditTarget2(null)
-    showToast(`已删掉这笔还款 ¥${fmtYuan(t.amount)}`, async () => {
+    showToast(`已删除还款¥${fmtYuan(t.amount)}`, async () => {
       // 撤销就是把原样那条加回去：id 和 settles 都不变，结清关系跟着一起回来
       if (await addTx(t)) {
         for (const d of diffs) await addTx(d)
-        showToast('已恢复这笔还款')
+        showToast('已恢复还款')
       }
     })
   }
@@ -542,7 +542,7 @@ export function Accounts() {
       setBusy(false)
       if (!ok) return
       setCreditTarget2(null)
-      showToast(`已改这笔还款 ¥${fmtYuan(repayCents)}`)
+      showToast(`已修改还款¥${fmtYuan(repayCents)}`)
       return
     }
     if (!fromAcc) {
@@ -570,10 +570,10 @@ export function Accounts() {
     setBusy(false)
     if (!ok) return
     setCreditTarget2(null)
-    showToast(`已记还款 ¥${fmtYuan(repayCents)} · ${fromAcc.name} → ${credit.name}`, async () => {
+    showToast(`已记还款¥${fmtYuan(repayCents)} · ${fromAcc.name} → ${credit.name}`, async () => {
       if (diff && diffOk) await removeTx(diff.id)
       const removed = await removeTx(tx.id)
-      if (removed) showToast(`已撤销还款 ¥${fmtYuan(repayCents)}`)
+      if (removed) showToast(`已撤销还款¥${fmtYuan(repayCents)}`)
     })
   }
 
@@ -700,11 +700,11 @@ export function Accounts() {
                 {by.type === 'transfer' && by.account_id ? ` · ${nameOf(by.account_id)}` : ''}
               </span>
             ) : r.paid >= r.due.amount ? (
-              <span className="block text-[11px] text-income">{ahead ? '已提前还' : '这一期已还清'}</span>
+              <span className="block text-[11px] text-income">{ahead ? '已提前还' : '此期已还清'}</span>
             ) : r.paid > 0 ? (
               <span className="block text-[11px] text-income num">还差¥{fmtYuan(r.due.amount - r.paid)}</span>
             ) : null}
-            {r.due.seq === 1 && r.tx.due_shift === 1 ? <span className="block text-[11px] text-brand-ink">已挪到下期</span> : null}
+            {r.due.seq === 1 && r.tx.due_shift === 1 ? <span className="block text-[11px] text-brand-ink">已顺延至下期</span> : null}
           </span>
           <span className={`num text-sm shrink-0 ${ahead || r.paid >= r.due.amount ? 'text-muted font-medium' : 'font-medium'}`}>¥{fmtYuan(r.due.amount)}</span>
         </button>
@@ -754,8 +754,8 @@ export function Accounts() {
         <div className="flex items-center justify-between">
           <span className="text-xs text-muted">总资产</span>
           <HelpTip title="账户和白条">
-            <p>点账户输入实际余额：一致就什么都不记；不一致时差额记成一条「余额校准」，不计入收入支出，随时可以删掉。</p>
-            {credits.length ? <p>白条：下单记支出（账户选白条、填分几期），到期日按还款日算；平台扣款时点开白条勾上还的是哪几笔再记还款，记成转账。</p> : null}
+            <p>点击账户输入实际余额：一致则不记录；不一致时差额记为一条「余额校准」，不计入收支，可随时删除。</p>
+            {credits.length ? <p>白条：下单记为支出（账户选白条、填写期数），到期日按还款日计算；平台扣款时打开白条，勾选所还各项后记还款，记为转账。</p> : null}
           </HelpTip>
         </div>
         <div className={`num text-3xl font-bold ${assetTotal < 0 ? 'text-expense' : ''}`}>{fmtYuan(assetTotal, { symbol: true })}</div>
@@ -839,7 +839,7 @@ export function Accounts() {
                         {/* 各家还款日不同，直接把日期写出来，比「本月应还」准 */}
                         {d > 0 ? (
                           <span className="block num text-[11px] text-muted">
-                            {c.repay_day ? `${mmdd(currentDueDate(today0, c.repay_day) ?? today0)} 应还` : '待扣'} {fmtYuan(d)}
+                            {c.repay_day ? `${mmdd(currentDueDate(today0, c.repay_day) ?? today0)} 应还` : '待扣款'} {fmtYuan(d)}
                           </span>
                         ) : null}
                       </span>
@@ -854,7 +854,7 @@ export function Accounts() {
 
       {shares.length ? (
         <div className="card p-4 mt-3">
-          <div className="text-xs text-muted mb-2">钱放在哪儿</div>
+          <div className="text-xs text-muted mb-2">资产分布</div>
           <div className="flex h-2.5 rounded-full overflow-hidden bg-line">
             {shares.map((s) => (
               <span key={s.id} style={{ width: `${s.ratio * 100}%`, background: accountColor(nameOf(s.id)) }} />
@@ -881,7 +881,7 @@ export function Accounts() {
             <>
               {/* 选中的总金额常驻底栏，勾一下跟着变，翻到哪都看得见（用户：「应该显示选中的总金额」） */}
               <div className="flex items-baseline justify-between">
-                <span className="text-xs text-muted">{editingRepay ? `改${mmdd(editingRepay.date)}的还款` : `已选 ${pickedCount} 笔`}</span>
+                <span className="text-xs text-muted">{editingRepay ? `编辑${mmdd(editingRepay.date)}的还款` : `已选${pickedCount}笔`}</span>
                 <span className="num text-[22px] font-bold">{fmtYuan(pickedSum, { symbol: true })}</span>
               </div>
               <div className="flex items-center gap-2 mt-1.5">
@@ -919,8 +919,8 @@ export function Accounts() {
               {repayDelta !== 0 ? (
                 <div className="mt-2 rounded-xl bg-bg px-3 py-2">
                   <div className="text-[12px] mb-1.5">
-                    {repayDelta < 0 ? '少' : '多'}
-                    <span className="num font-semibold">{fmtYuan(Math.abs(repayDelta), { symbol: true })}</span>，是：
+                    {repayDelta < 0 ? '少付' : '多付'}
+                    <span className="num font-semibold">{fmtYuan(Math.abs(repayDelta), { symbol: true })}</span>，差额为：
                   </div>
                   <span className="inline-flex flex-wrap rounded-full bg-card p-0.5 mb-1.5">
                     {repayDelta < 0
@@ -935,8 +935,8 @@ export function Accounts() {
                           </button>
                         ))}
                   </span>
-                  {!coverAll && repayDelta < 0 ? <div className="text-[11px] text-muted">会留{fmtYuan(-repayDelta, { symbol: true })}没还</div> : null}
-                  {aheadExtra > 0 ? <div className="text-[11px] text-muted">余{fmtYuan(aheadExtra, { symbol: true })}存成余额</div> : null}
+                  {!coverAll && repayDelta < 0 ? <div className="text-[11px] text-muted">剩余{fmtYuan(-repayDelta, { symbol: true })}待还</div> : null}
+                  {aheadExtra > 0 ? <div className="text-[11px] text-muted">超出{fmtYuan(aheadExtra, { symbol: true })}计入余额</div> : null}
                 </div>
               ) : null}
               {/* 实时预告这笔钱会抵到哪几期：一笔都没勾、自己填了金额时才显示（勾了的话抵的就是勾的那几笔） */}
@@ -952,7 +952,7 @@ export function Accounts() {
               {editingRepay ? (
                 <div className="flex gap-2 mt-2">
                   <button type="button" disabled={busy} className="flex-1 rounded-2xl bg-expense-soft text-expense py-2.5 text-sm font-medium disabled:opacity-40" onClick={deleteRepay}>
-                    删掉这笔还款
+                    删除还款
                   </button>
                   <button type="button" className="flex-1 rounded-2xl bg-bg text-muted py-2.5 text-sm font-medium" onClick={() => openCredit(creditTarget2)}>
                     取消
@@ -989,7 +989,7 @@ export function Accounts() {
                   ) : null}
                   {/* 多还的钱去哪了要交代清楚，否则「已还」比你实际打进去的少，看着像丢了 */}
                   {bill.prepaid > 0 ? (
-                    <div className="text-[11px] text-income num mt-1.5">另提前还了{fmtYuan(bill.prepaid, { symbol: true })}，抵到{mmdd(lastPrepaidDate(bill))}</div>
+                    <div className="text-[11px] text-income num mt-1.5">另有{fmtYuan(bill.prepaid, { symbol: true })}已提前还款，抵{mmdd(lastPrepaidDate(bill))}期</div>
                   ) : null}
                 </div>
                 {dueRows.length ? (
@@ -1044,7 +1044,7 @@ export function Accounts() {
 
             {!editingRepay && recentRepays.length ? (
               <>
-                <div className="text-xs text-muted mt-3 mb-1">最近的还款</div>
+                <div className="text-xs text-muted mt-3 mb-1">最近还款</div>
                 <div className="mb-1">
                   {recentRepays.map((t) => {
                     const d = diffsOf(t.id, creditTarget2).reduce((s, x) => s + x.amount, 0)
@@ -1092,12 +1092,12 @@ export function Accounts() {
                   setBusy(false)
                   if (ok) {
                     setCreditTarget2({ ...a, defer_after_repay: next })
-                    showToast(next ? '已开：还过款后下的单算下一期' : '已关：还过款后下的单算下一期')
+                    showToast(next ? '已开启：还款后的订单计入下一期' : '已关闭：还款后的订单计入下一期')
                   }
                 }}
               >
                 <span className="flex-1 min-w-0">
-                  <span className="block text-sm">还过款后下的单算下一期</span>
+                  <span className="block text-sm">还款后的订单计入下一期</span>
                 </span>
                 <span
                   className={`w-11 h-6 rounded-full shrink-0 mt-0.5 flex items-center px-0.5 transition-colors ${creditTarget2.defer_after_repay ? 'bg-brand justify-end' : 'bg-line justify-start'}`}
@@ -1123,14 +1123,14 @@ export function Accounts() {
               {menuRow.settledBy ? (
                 <button type="button" disabled={busy} className="w-full text-left px-3 py-3 border-b border-line last:border-b-0 disabled:opacity-40" onClick={() => undoPaid(menuRow)}>
                   <span className="block text-[15px]">
-                    {repayById(menuRow.settledBy)?.type === 'transfer' && (repayById(menuRow.settledBy)?.settles ?? []).length > 1 ? '改那笔还款' : '撤销「已经付过了」'}
+                    {repayById(menuRow.settledBy)?.type === 'transfer' && (repayById(menuRow.settledBy)?.settles ?? []).length > 1 ? '编辑还款' : '撤销「已经付过了」'}
                   </span>
                   <span className="block text-[11px] text-muted">
                     {repayById(menuRow.settledBy)?.type !== 'transfer'
-                      ? '这单回到没还'
+                      ? '此单恢复为待还'
                       : (repayById(menuRow.settledBy)?.settles ?? []).length > 1
-                        ? '那笔还款还结清了别的单'
-                        : `删掉 ${mmdd(repayById(menuRow.settledBy)?.date ?? today0)} 那笔还款，这单回到没还`}
+                        ? '该笔还款同时结清了其他订单'
+                        : `删除${mmdd(repayById(menuRow.settledBy)?.date ?? today0)}的还款，此单恢复为待还`}
                   </span>
                 </button>
               ) : menuRow.paid < menuRow.due.amount ? (
@@ -1148,7 +1148,7 @@ export function Accounts() {
                   onClick={() => setDueShift(menuRow, menuRow.tx.due_shift === 1 ? 0 : 1)}
                 >
                   <span className="block text-[15px]">{menuRow.tx.due_shift === 1 ? '算回本期' : '算下一期'}</span>
-                  {menuRow.tx.due_shift !== 1 && menuRow.due.of > 1 ? <span className="block text-[11px] text-muted">每期都往后挪一个月</span> : null}
+                  {menuRow.tx.due_shift !== 1 && menuRow.due.of > 1 ? <span className="block text-[11px] text-muted">各期顺延一个月</span> : null}
                 </button>
               ) : null}
               {menuRow.afterRepay ? (

@@ -62,28 +62,28 @@ export interface MoreEntry {
  * 标题不写「本月」「这个月」「五大类」：翻到 8 月、或者加了第六个一级分类时文不对题；月份写在标题旁的区间里。
  */
 export const MORE_CHARTS: Record<MoreKey, MoreEntry> = {
-  calendar: { title: '消费日历', desc: '每天花了多少，越红花得越多', scope: 'month', build: (i, c) => calendar(i, c.chartWidth) },
-  sankey: { title: '钱的流向', desc: '钱从哪个账户出去、花进了哪类', scope: 'range', build: (i) => sankeyChart(i) },
-  race: { title: '累计支出 vs 上月', desc: '按几号累计，和上月同期比', scope: 'month', build: (i) => race(i) },
-  waterfall: { title: '钱去哪了', desc: '收入一段段扣掉支出，剩下是结余', scope: 'month', build: (i, c) => waterfall(i, c.axisWidth) },
-  saving: { title: '储蓄率 12 个月', desc: '每月存下了收入的几成', scope: 'month', build: (i) => saving(i) },
-  radar: { title: '支出大类对比', desc: '各大类所选月份和上月比', scope: 'month', build: (i) => radarChart(i) },
-  credit: { title: '白条', desc: '每月月底白条欠多少', scope: 'range', build: (i, c) => creditChart(i, c.axisWidth) },
-  weekhour: { title: '什么时候最爱花钱', desc: '星期几、几点花得最多', scope: 'range', build: (i) => weekhour(i) },
-  histogram: { title: '单笔多大', desc: '每笔多少钱，按金额分档数笔数', scope: 'range', build: (i) => histogram(i) },
-  habits: { title: '记账习惯', desc: '连续记账几天、每天记几笔', scope: 'range', build: (i) => habits(i) },
+  calendar: { title: '消费日历', desc: '每日支出，颜色越深金额越高', scope: 'month', build: (i, c) => calendar(i, c.chartWidth) },
+  sankey: { title: '资金流向', desc: '支出从各账户流向各分类', scope: 'range', build: (i) => sankeyChart(i) },
+  race: { title: '累计支出对比上月', desc: '按日累计，与上月同期对比', scope: 'month', build: (i) => race(i) },
+  waterfall: { title: '收支结余', desc: '收入逐项扣除支出后的结余', scope: 'month', build: (i, c) => waterfall(i, c.axisWidth) },
+  saving: { title: '月度储蓄率', desc: '每月结余占收入的比例', scope: 'month', build: (i) => saving(i) },
+  radar: { title: '支出大类对比', desc: '所选月份与上月各大类对比', scope: 'month', build: (i) => radarChart(i) },
+  credit: { title: '白条', desc: '每月末白条欠款', scope: 'range', build: (i, c) => creditChart(i, c.axisWidth) },
+  weekhour: { title: '消费时段分布', desc: '按星期与时段统计支出', scope: 'range', build: (i) => weekhour(i) },
+  histogram: { title: '单笔金额分布', desc: '按金额分档统计笔数', scope: 'range', build: (i) => histogram(i) },
+  habits: { title: '记账习惯', desc: '连续记账天数、日均笔数', scope: 'range', build: (i) => habits(i) },
   // ---- 第二批（默认都不显示） ----
   treemap: { title: '支出版图', desc: '大类→二级，面积=金额', scope: 'range', build: (i) => treemap(i) },
-  delta: { title: '环比涨跌榜', desc: '比上月多花、少花最多的分类', scope: 'month', build: (i, c) => delta(i, c.chartWidth) },
-  position: { title: '所选月份在历史里的位置', desc: '所选月份和往前 12 个月同期比', scope: 'month', build: (i) => positionChart(i) },
-  fixed: { title: '固定开销', desc: '每月都有、金额差不多的开销', scope: 'month', build: (i) => fixedChart(i) },
+  delta: { title: '环比涨跌榜', desc: '较上月增减最多的分类', scope: 'month', build: (i, c) => delta(i, c.chartWidth) },
+  position: { title: '历史同期对比', desc: '所选月份与前12个月同期对比', scope: 'month', build: (i) => positionChart(i) },
+  fixed: { title: '固定开销', desc: '每月固定出现、金额相近的开销', scope: 'month', build: (i) => fixedChart(i) },
   // 找不到名字像吃饭的分类时，卡片上的标题会换成「<花得最多的那一类>占多少」；这里是「自定义」里列的那个
-  engel: { title: '吃饭占多少', desc: '吃饭占支出的几成，按月看', scope: 'month', build: (i, c) => engel(i, c.axisWidth) },
-  bigticket: { title: '大额消费', desc: '500 元以上的单笔，圈越大越贵', scope: 'range', build: (i, c) => bigticket(i, c.chartWidth) },
-  places: { title: '备注里常写的', desc: '支出备注拆成词，数各出现几次', scope: 'range', build: (i) => places(i) },
-  assets: { title: '资产结构变化', desc: '各资产账户月底余额叠在一起', scope: 'range', build: (i, c) => assetsChart(i, { axisWidth: c.axisWidth, chartWidth: c.chartWidth, colorOf: c.colorOf }) },
-  creditplan: { title: '白条未来负担', desc: '往后 12 个月每月要还多少白条', scope: 'now', build: (i, c) => creditPlanChart(i, { axisWidth: c.axisWidth, chartWidth: c.chartWidth, colorOf: c.colorOf }) },
-  delay: { title: '补记延迟', desc: '花完钱多久才记上', scope: 'range', build: (i) => delay(i) },
+  engel: { title: '餐饮占比', desc: '每月餐饮支出占比', scope: 'month', build: (i, c) => engel(i, c.axisWidth) },
+  bigticket: { title: '大额消费', desc: '500元以上的单笔，圈越大金额越高', scope: 'range', build: (i, c) => bigticket(i, c.chartWidth) },
+  places: { title: '备注高频词', desc: '统计支出备注中的词频', scope: 'range', build: (i) => places(i) },
+  assets: { title: '资产结构变化', desc: '各资产账户月末余额堆叠', scope: 'range', build: (i, c) => assetsChart(i, { axisWidth: c.axisWidth, chartWidth: c.chartWidth, colorOf: c.colorOf }) },
+  creditplan: { title: '白条未来负担', desc: '未来12个月每月白条应还', scope: 'now', build: (i, c) => creditPlanChart(i, { axisWidth: c.axisWidth, chartWidth: c.chartWidth, colorOf: c.colorOf }) },
+  delay: { title: '补记延迟', desc: '消费到记账的间隔', scope: 'range', build: (i) => delay(i) },
 }
 
 /**
@@ -93,7 +93,7 @@ export const MORE_CHARTS: Record<MoreKey, MoreEntry> = {
 export function rangeHint(keys: readonly MoreKey[]): string | null {
   const titles = keys.filter((k) => MORE_CHARTS[k].scope === 'range').map((k) => `「${MORE_CHARTS[k].title}」`)
   if (!titles.length) return null
-  return `${titles.length <= 2 ? titles.join('') : `${titles[0]}等 ${titles.length} 张图`}按这段时间算`
+  return `${titles.length <= 2 ? titles.join('') : `${titles[0]}等${titles.length}张图`}按所选时段统计`
 }
 
 /**
@@ -118,6 +118,6 @@ export function buildSafely(k: MoreKey, inp: MoreInput, ctx: BuildCtx): MoreChar
     return MORE_CHARTS[k].build(inp, ctx)
   } catch (e) {
     console.error(`进阶分析「${k}」算不出来`, e)
-    return { key: k, title: MORE_CHARTS[k].title, note: '', option: null, empty: '这张图出错了' }
+    return { key: k, title: MORE_CHARTS[k].title, note: '', option: null, empty: '此图计算出错' }
   }
 }

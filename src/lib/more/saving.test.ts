@@ -79,7 +79,7 @@ describe('储蓄率 12 个月', () => {
     const c = open(BOOK)
     expect(c.key).toBe('saving')
     // 变异：span 写成 monthSpan(inp.ym, inp.ym)（只写所选月）→ 红
-    expect(c.title).toBe('储蓄率 12 个月')
+    expect(c.title).toBe('月度储蓄率')
     expect(c.span).toBe('25.10–26.9')
     const d = opt(c).series[0].data.map(at)
     expect(d).toHaveLength(12)
@@ -95,7 +95,7 @@ describe('储蓄率 12 个月', () => {
     const c = open(BOOK)
     expect(opt(c).series[0].data[9]).toBeNull()
     expect(opt(c).series[0].connectNulls).toBe(false)
-    expect(opt(c).tooltip.formatter([{ dataIndex: 9 }])).toContain('没有收入')
+    expect(opt(c).tooltip.formatter([{ dataIndex: 9 }])).toContain('无收入')
   })
 
   it('6 月只进了一笔 10 块退款、花了 2000：点画在 -100% 那条线上（朝下的三角），提示框里是真实的 -19900%', () => {
@@ -113,7 +113,7 @@ describe('储蓄率 12 个月', () => {
     const c = open(BOOK)
     expect(c.tiles).toEqual([
       { label: '9月储蓄率', value: '40%' },
-      { label: '12 个月平均', value: '-2%' },
+      { label: '12个月平均', value: '-2%' },
     ])
   })
 

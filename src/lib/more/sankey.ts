@@ -38,8 +38,8 @@ const RIGHT = 76
 export const LAST_LABEL_W = RIGHT - 6
 
 const KEY = 'sankey'
-const TITLE = '钱的流向'
-const NOTE = '标题旁那段时间里的支出：左边从哪个账户出去，中间花进哪个大类，右边细到二级；线越粗钱越多。直接记在大类上的没有第三段。'
+const TITLE = '资金流向'
+const NOTE = '所选时段的支出：左为支付账户，中为大类，右为二级分类；线越粗金额越大。直接记在大类上的无第三段。'
 
 const yuan = (cents: number) => fmtYuan(cents, { symbol: true })
 
@@ -111,7 +111,7 @@ export function sankeyChart(inp: MoreInput): MoreChart {
     }
   }
 
-  if (total <= 0) return { ...base, option: null, empty: '这段时间没有支出' }
+  if (total <= 0) return { ...base, option: null, empty: '所选时段无支出' }
 
   // 「抵消」是负的支出（compute.netFlow），某个账户 / 大类 / 二级的净额可能 ≤ 0：桑基画不了负的流，这些节点和流都不画
   const accList = [...accs.values()].filter((a) => a.amount > 0).sort(byAmount)

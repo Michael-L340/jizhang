@@ -86,9 +86,9 @@ export function raceLines(inp: Pick<MoreInput, 'txs' | 'ym' | 'today'>): RaceLin
 export function race(inp: MoreInput): MoreChart {
   const base = {
     key: 'race',
-    title: '累计支出 vs 上月',
+    title: '累计支出对比上月',
     span: monthSpan(inp.ym, inp.ym),
-    note: '同一个几号，所选月份累计花了多少、上个月和再往前三个月平均这时候花了多少。按几号对齐，月底那一点是整月合计；转账、还白条、校准不算。',
+    note: '按日对比所选月份、上月及前三个月平均的累计支出。按日期对齐，月末一点为整月合计；转账、还白条、校准不计。',
   }
   const L = raceLines(inp)
   const { ym } = inp
@@ -99,7 +99,7 @@ export function race(inp: MoreInput): MoreChart {
 
   const spent = (a: (number | null)[] | null) => (a ? a.some((v) => (v ?? 0) > 0) : false)
   if (!spent(L.cur) && !spent(L.prev) && !spent(L.avg)) {
-    return { ...base, option: null, empty: '这几个月没有支出记录' }
+    return { ...base, option: null, empty: '各月均无支出记录' }
   }
 
   const onPoint = (dataIndex: number): string | null => {
@@ -157,9 +157,9 @@ export function race(inp: MoreInput): MoreChart {
           const p = L.prev?.[i]
           if (c !== null && c !== undefined && p !== undefined) {
             const diff = c - p
-            rows.push(`<span style="opacity:.75">比${prevName}同期${diff >= 0 ? '多' : '少'}</span><span style="${RIGHT}">¥${fmtYuan(Math.abs(diff))}</span>`)
+            rows.push(`<span style="opacity:.75">较${prevName}同期${diff >= 0 ? '多' : '少'}</span><span style="${RIGHT}">¥${fmtYuan(Math.abs(diff))}</span>`)
           }
-          return [`${i + 1} 号`, ...rows].join('<br/>') + (onPoint(i) ? TAP : '')
+          return [`${i + 1}日`, ...rows].join('<br/>') + (onPoint(i) ? TAP : '')
         },
       },
       legend: { top: 0, itemWidth: 14, itemHeight: 8, itemGap: 10, textStyle: { fontSize: 11 } },

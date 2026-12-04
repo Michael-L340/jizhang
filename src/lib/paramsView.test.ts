@@ -30,7 +30,7 @@ describe('参数页一行：三个常用值 + 自定义', () => {
   })
   it('值不是常用值：「自定义」那格亮、写着这个数，出输入框', () => {
     // 变异：customText 一律写「自定义」→ 看不出现在是几天，红
-    expect(numRowView(AVG, 21, false)).toEqual({ lit: 'custom', customText: '21 天', showInput: true })
+    expect(numRowView(AVG, 21, false)).toEqual({ lit: 'custom', customText: '21天', showInput: true })
   })
   it('刚点了「自定义」：即使现在是常用值，也亮「自定义」、出输入框', () => {
     expect(numRowView(AVG, 14, true)).toEqual({ lit: 'custom', customText: '自定义', showInput: true })
@@ -38,9 +38,9 @@ describe('参数页一行：三个常用值 + 自定义', () => {
   it('输入框旁的小字：填坏了变红、说清楚没改；空着不算坏', () => {
     expect(numHint(AVG, '')).toEqual({ bad: false, text: '1–90' })
     expect(numHint(AVG, '21')).toEqual({ bad: false, text: '1–90' })
-    expect(numHint(AVG, '0')).toEqual({ bad: true, text: '要1–90的整数，没改' })
+    expect(numHint(AVG, '0')).toEqual({ bad: true, text: '请输入1–90的整数，未保存' })
     expect(numHint(AVG, '1.5').bad).toBe(true)
-    expect(numHint(numSpec('power.usageDays'), '5')).toEqual({ bad: true, text: '要7–90的整数，没改' })
+    expect(numHint(numSpec('power.usageDays'), '5')).toEqual({ bad: true, text: '请输入7–90的整数，未保存' })
   })
   it('失焦 / 回车才存：范围内、和现在不一样才存；坏的、一样的不存', () => {
     // 变异：去掉「和现在一样不存」→ 什么都没改点一下框再点走也发一次请求，红

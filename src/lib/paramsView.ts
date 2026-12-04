@@ -18,7 +18,7 @@ export function usageWindowLabel(unit: UsageUnit, days: number, segs: number): s
 export interface NumRowView {
   /** 亮着的那格：一个常用值，或「自定义」 */
   lit: number | 'custom'
-  /** 「自定义」那格上写什么：值是常用值时写「自定义」，不是时写这个数（「21 天」） */
+  /** 「自定义」那格上写什么：值是常用值时写「自定义」，不是时写这个数（「21天」） */
   customText: string
   /** 下面出不出输入框 */
   showInput: boolean
@@ -31,13 +31,13 @@ export interface NumRowView {
 export function numRowView(spec: NumPrefSpec, value: number, customOpen: boolean): NumRowView {
   const isPreset = presetLabel(spec, value) !== null
   const custom = customOpen || !isPreset
-  return { lit: custom ? 'custom' : value, customText: isPreset ? '自定义' : `${value} ${spec.unit}`, showInput: custom }
+  return { lit: custom ? 'custom' : value, customText: isPreset ? '自定义' : `${value}${spec.unit}`, showInput: custom }
 }
 
 /** 输入框旁边那行小字：填坏了变红、说清楚「没改」 */
 export function numHint(spec: NumPrefSpec, text: string): { bad: boolean; text: string } {
   const t = text.trim()
-  if (t !== '' && parseNum(t, spec) === undefined) return { bad: true, text: `要${spec.min}–${spec.max}的整数，没改` }
+  if (t !== '' && parseNum(t, spec) === undefined) return { bad: true, text: `请输入${spec.min}–${spec.max}的整数，未保存` }
   return { bad: false, text: `${spec.min}–${spec.max}` }
 }
 
@@ -52,7 +52,7 @@ export const PRICE_HINT = ''
 
 /** 电价输入框旁边那行小字 */
 export function priceHint(text: string): { bad: boolean; text: string } {
-  return parsePrice(text) === undefined ? { bad: true, text: '只能填正数，最多四位小数，没改' } : { bad: false, text: PRICE_HINT }
+  return parsePrice(text) === undefined ? { bad: true, text: '请输入正数（最多4位小数），未保存' } : { bad: false, text: PRICE_HINT }
 }
 
 /**

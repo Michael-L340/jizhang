@@ -50,7 +50,7 @@ export function Params() {
         <div className="flex items-center gap-1.5 text-[11px] text-muted px-1 mb-1.5 tracking-wide">
           用电
           <HelpTip title="用电">
-            <p>「日均看近几天」用在首页那一行、「今天」卡、日用量图的虚线和本月预计。</p>
+            <p>「日均统计天数」用于首页、「今天」卡、日用量均线和本月预计。</p>
           </HelpTip>
         </div>
         <div className="card px-4">
@@ -99,10 +99,10 @@ function NumRow({ spec, value, onSave }: { spec: NumPrefSpec; value: number; onS
   const cell = (on: boolean) => `py-1.5 rounded-full text-[13px] whitespace-nowrap ${on ? 'bg-ink text-white' : 'text-muted'}`
   return (
     <div className="py-3.5 border-b border-line last:border-0">
-      {/* spec.sub 不再显示（用户嫌字多）：「日均看近几天」那条的说明收进「用电」标题旁的「?」 */}
+      {/* spec.sub 不再显示（用户嫌字多）：「日均统计天数」那条的说明收进「用电」标题旁的「?」 */}
       <div className="flex items-baseline justify-between gap-2 mb-2.5">
         <span className="text-[15px]">{spec.name}</span>
-        <span className="text-[11px] text-muted whitespace-nowrap">默认 {valueLabel(spec, spec.def)}</span>
+        <span className="text-[11px] text-muted whitespace-nowrap">默认{valueLabel(spec, spec.def)}</span>
       </div>
       <div className="grid grid-flow-col auto-cols-fr bg-bg rounded-full p-0.5" role="group" aria-label={spec.name}>
         {spec.presets.map(([n, label]) => (
@@ -181,7 +181,7 @@ function PriceRow({ price, onSave }: { price: number | null; onSave: (v: string)
     <div className="py-3.5 border-b border-line last:border-0">
       <div className="flex items-baseline justify-between gap-2 mb-2.5">
         <span className="text-[15px]">电价</span>
-        <span className="text-[11px] text-muted whitespace-nowrap">可以不填</span>
+        <span className="text-[11px] text-muted whitespace-nowrap">选填</span>
       </div>
       <div className="flex items-center gap-2.5">
         <label className="inline-flex items-center gap-1 bg-bg rounded-lg px-2.5 py-1.5 text-sm focus-within:ring-2 focus-within:ring-brand">
@@ -190,7 +190,7 @@ function PriceRow({ price, onSave }: { price: number | null; onSave: (v: string)
             enterKeyHint="done"
             autoComplete="off"
             aria-label="电价（元/度）"
-            placeholder="比如 1.2"
+            placeholder="例：1.2"
             className="w-16 bg-transparent text-center outline-none num placeholder:text-muted"
             value={text ?? override ?? priceText(price)}
             onChange={(e) => setText(e.target.value)}

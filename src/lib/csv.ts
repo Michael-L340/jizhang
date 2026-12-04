@@ -155,8 +155,8 @@ export function exportTrustworthy(s: { loaded: boolean; syncFailed: boolean }): 
 }
 
 export const STALE_EXPORT_WARNING =
-  '这次打开 App 后还没成功同步过云端，导出的可能不是最新的——另一台设备记的账、或者云端有而本机还没拉到的，都不会在这个文件里。\n\n' +
-  '建议联网后先点「同步」再导出。这份文件会标上「未同步」，不要拿它做整库恢复。\n\n仍然要导出吗？'
+  '本次启动后尚未与云端同步，导出数据可能不是最新的：其他设备的记录、云端尚未下载到本机的记录均不包含在内。\n\n' +
+  '建议联网后先点「同步」再导出。此文件会标记为「未同步」，请勿用于整库恢复。\n\n仍要导出吗？'
 
 /** 不可信的导出在文件名上留个记号，免得三个月后分不清哪份是全的 */
 export function backupFilename(kind: 'json' | 'csv', day: string, trustworthy: boolean): string {
