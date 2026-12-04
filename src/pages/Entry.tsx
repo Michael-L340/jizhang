@@ -14,6 +14,7 @@ import { fmtDateRel, nowIso, today } from '../lib/date'
 import { outerList } from '../lib/facade'
 import { loadLocal, saveLocal } from '../lib/hooks'
 import { newId } from '../lib/id'
+import { guessIcon } from '../lib/icons'
 import { fmtYuan, parseYuan } from '../lib/money'
 import { offsetLinks } from '../lib/offsetLink'
 import { useActiveAccounts, useStore } from '../lib/store'
@@ -477,7 +478,11 @@ export function Entry() {
 
   const fromAcc = fromId ? accMap.get(fromId) : undefined
   const toAcc = toId ? accMap.get(toId) : undefined
-  const catIcon = catSide === 'expense' ? (catMap.get(childId ?? '')?.icon ?? catMap.get(parentId ?? '')?.icon) : catSide === 'income' ? catMap.get(incomeCatId ?? '')?.icon : undefined
+  // 图标和流水行同一个规则（TxRow）：自己挑的 → 按名称自动匹配 → 一级的图标。只用 c.icon 的话，没手动挑过的二级显示成一个字
+  const iconOf = (c: { icon: string | null; name: string; parent_id: string | null }): string | null =>
+    c.icon ?? guessIcon(c.name) ?? (c.parent_id ? (catMap.get(c.parent_id)?.icon ?? null) : null)
+  const catPick = catSide === 'expense' ? (catMap.get(childId ?? '') ?? catMap.get(parentId ?? '')) : catSide === 'income' ? catMap.get(incomeCatId ?? '') : undefined
+  const catIcon = catPick ? iconOf(catPick) : undefined
   const planText = plan
     ? `每期¥${fmtYuan(plan[0].amount)}` +
       (plan.length > 1 && plan[plan.length - 1].amount !== plan[0].amount ? `，最后一期¥${fmtYuan(plan[plan.length - 1].amount)}` : '') +
@@ -803,7 +808,7 @@ export function Entry() {
                       <Tile
                         key={c.id}
                         on={childId === c.id}
-                        icon={<CatIcon icon={c.icon} size={30} className="text-[26px] leading-none" fallback={c.name.slice(0, 1)} />}
+                        icon={<CatIcon icon={iconOf(c)} size={30} className="text-[26px] leading-none" fallback={c.name.slice(0, 1)} />}
                         label={c.name}
                         onClick={() => {
                           setChildId(c.id)
@@ -825,7 +830,7 @@ export function Entry() {
                       <Tile
                         key={c.id}
                         on={incomeCatId === c.id}
-                        icon={<CatIcon icon={c.icon} size={30} className="text-[26px] leading-none" fallback={c.name.slice(0, 1)} />}
+                        icon={<CatIcon icon={iconOf(c)} size={30} className="text-[26px] leading-none" fallback={c.name.slice(0, 1)} />}
                         label={c.name}
                         onClick={() => {
                           setIncomeCatId(c.id)
