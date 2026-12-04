@@ -1,7 +1,9 @@
-// 记一笔（新增 / 编辑同一页）。目标：普通一笔 = 输金额 → 点大类 → 保存。
-import { useEffect, useMemo, useRef, useState } from 'react'
+// 记一笔（新增 / 编辑同一页）。目标：普通一笔 = 输金额 → 保存 →（分类没选全时自动弹出分类面板）点二级 → 存好。
+// 版式「甲 · 收据」（用户 2026-12-04 选的）：上面一张收据，下半屏默认键盘，点收据上的行换成那一行的面板。
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AccountIcon } from '../components/AccountIcon'
+import { CatIcon } from '../components/CatIcon'
 import { ChipGroup } from '../components/ChipGroup'
 import { DatePicker } from '../components/DatePicker'
 import { Keypad } from '../components/Keypad'
@@ -15,11 +17,10 @@ import { newId } from '../lib/id'
 import { fmtYuan, parseYuan } from '../lib/money'
 import { offsetLinks } from '../lib/offsetLink'
 import { useActiveAccounts, useStore } from '../lib/store'
-import type { Account, Transaction, TxType } from '../types'
+import type { Transaction, TxType } from '../types'
 
 const MEM_KEY = 'jz_entry_memory_v1'
 const NO_ACCOUNT = '__none__'
-const CREDIT_GROUP = '__credit__'
 
 /** 分期选项。'1' = 下个月一次还清；custom 时期数从输入框读 */
 const INST_OPTS: { id: string; label: string }[] = [
@@ -53,58 +54,28 @@ function nextAmount(cur: string, key: string): string {
   return int.length + 1 <= 9 ? cur + key : cur
 }
 
-/**
- * 账户胶囊分两级：第一排是资产账户 + 一个「白条」+（可选的）「不指定」，
- * 点「白条」才展开第二排四个平台。八个胶囊平铺要折三行，而且白条和真账户混在一起容易手滑。
- */
-function AccountPicker({
-  assets,
-  credits,
-  value,
-  onChange,
-  exclude,
-  preferred,
-  allowNone,
-}: {
-  assets: Account[]
-  credits: Account[]
-  value: string | null
-  onChange: (id: string) => void
-  /** 转账的「到」要排除「从」 */
-  exclude?: string | null
-  /** 点「白条」时优先选中的平台（上次用的） */
-  preferred?: string | null
-  allowNone?: boolean
-}) {
-  const onCredit = value !== null && credits.some((c) => c.id === value)
-  const [open, setOpen] = useState(onCredit)
-  useEffect(() => {
-    if (onCredit) setOpen(true)
-  }, [onCredit])
-  const chip = (a: Account) => ({ id: a.id, label: a.name, node: <AccountIcon name={a.name} size={18} /> })
-  const kids = credits.filter((c) => c.id !== exclude)
-  const top = [
-    ...assets.filter((a) => a.id !== exclude).map(chip),
-    ...(kids.length ? [{ id: CREDIT_GROUP, label: '白条', node: <AccountIcon name="白条" size={18} /> }] : []),
-    ...(allowNone ? [{ id: NO_ACCOUNT, label: '不指定' }] : []),
-  ]
+type Panel = 'keys' | 'cat' | 'acc' | 'from' | 'to' | 'inst'
+
+/** 下半屏面板里的一格：圆底图标 + 名字（分类用圆底，账户图标自己就是圆的） */
+function Tile({ on, icon, label, onClick, bare }: { on: boolean; icon: ReactNode; label: string; onClick: () => void; bare?: boolean }) {
   return (
-    <>
-      <ChipGroup
-        options={top}
-        value={onCredit ? CREDIT_GROUP : value ?? NO_ACCOUNT}
-        onChange={(id) => {
-          if (id !== CREDIT_GROUP) {
-            setOpen(false)
-            onChange(id)
-            return
-          }
-          setOpen(true)
-          if (!onCredit) onChange(kids.find((c) => c.id === preferred)?.id ?? kids[0].id)
-        }}
-      />
-      {open && kids.length ? <ChipGroup className="mt-2 pl-2.5 border-l-2 border-brand" options={kids.map(chip)} value={value ?? ''} onChange={onChange} /> : null}
-    </>
+    <button type="button" onClick={onClick} className="flex flex-col items-center gap-1 py-1.5 min-w-0">
+      <span className={`w-12 h-12 rounded-full flex items-center justify-center ${on ? 'ring-2 ring-brand' : ''} ${bare ? '' : on ? 'bg-brand-soft' : 'bg-card border border-line'}`}>{icon}</span>
+      <span className={`text-[12px] leading-tight text-center w-full truncate ${on ? 'text-brand-ink font-medium' : ''}`}>{label}</span>
+    </button>
+  )
+}
+
+/** 收据上的一行：点了下半屏换成这一行的面板，再点一下回到键盘 */
+function Row({ label, on, icon, value, right, onClick }: { label: string; on: boolean; icon?: ReactNode; value: ReactNode; right?: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={`w-full flex items-center gap-3 px-3.5 py-3 border-t border-line text-left ${on ? 'bg-brand-soft' : ''}`}>
+      <span className="text-sm text-muted w-10 shrink-0">{label}</span>
+      {icon ? <span className="shrink-0 inline-flex">{icon}</span> : null}
+      <span className="flex-1 min-w-0 truncate">{value}</span>
+      {right}
+      <span className="text-brand-ink text-xs shrink-0">{on ? '▴' : '›'}</span>
+    </button>
   )
 }
 
@@ -162,22 +133,11 @@ export function Entry() {
   // 白条分期：只在「支出 + 账户是白条」时出现并生效
   const [inst, setInst] = useState('1')
   const [customInst, setCustomInst] = useState('')
-  const [more, setMore] = useState(false)
-  // 选到白条后上面多了一排平台和一行分期，备注输入框会被挤到键盘下面，点开了也看不见。
-  // 所以点「备注」时把它滚进视野并聚焦。
-  //
-  // 只在用户亲手点开时做，不能挂在 more 上：编辑一笔有备注的、或不是今天的记录时，
-  // 回填也会把 more 设成 true，那样进编辑页就会自己滚一下、抢走光标。
-  // 另外 iOS 只在用户手势里调 focus() 才会弹键盘，所以 focus 必须同步跟在 onClick 里，
-  // 不能等 setTimeout。滚动可以等动画结束再做。
-  const noteRef = useRef<HTMLInputElement>(null)
-  function toggleNote() {
-    const open = !more
-    setMore(open)
-    if (!open) return
-    noteRef.current?.focus({ preventScroll: true })
-    window.setTimeout(() => noteRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 200)
-  }
+  // 记一笔页「甲 · 收据」（用户 2026-12-04 看可点原型选的）：上面一张收据，下半屏默认是键盘，
+  // 点收据上哪一行，键盘就换成那一行的面板，选完自动回到键盘
+  const [panel, setPanel] = useState<Panel>('keys')
+  // 按「保存」时分类还没选全：先打开分类面板，选好了接着存（不用再按一次保存）
+  const [saveAfterPick, setSaveAfterPick] = useState(false)
   const [dateOpen, setDateOpen] = useState(false)
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
@@ -204,7 +164,6 @@ export function Entry() {
     setOffset(source.is_offset === true)
     // 再记一笔不带「抵哪一笔」（和不带「外面隐藏」、不带白条结清一样）：抄一笔退款多半是另一笔的退款
     setLinkId(!copying && source.is_offset === true ? offsetLinkOf(source) : null)
-    setMore(Boolean(source.note) || (!copying && source.date !== today()))
     if (source.installments) {
       const n = String(source.installments)
       if (INST_OPTS.some((o) => o.id === n)) setInst(n)
@@ -414,6 +373,12 @@ export function Entry() {
       nav(-1)
       return
     }
+    // 分类没选全：不弹字，直接把分类面板打开，选好了接着存（见下面 saveAfterPick 那个 effect）
+    if (cents > 0 && !linked && !keepCat && catProblem()) {
+      setPanel('cat')
+      setSaveAfterPick(true)
+      return
+    }
     const err = validate()
     if (err) {
       showToast(err)
@@ -489,9 +454,17 @@ export function Entry() {
     setDateTouched(false) // 不复位的话，记过一笔昨天的账之后这页就永久停止跟随日期了
     setInst('1') // 期数也复位：上一笔分 12 期，下一笔 30 元外卖不该跟着摊成 12 个月
     setCustomInst('')
-    setMore(false)
     setLinkId(null)
+    setPanel('keys')
   }
+
+  // 面板选完回到键盘时，如果是按「保存」打开的，就接着存；分类还是没选全（点了「完成」）就算了
+  useEffect(() => {
+    if (!saveAfterPick || panel !== 'keys') return
+    setSaveAfterPick(false)
+    if (!catProblem()) void save()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveAfterPick, panel])
 
   async function del() {
     if (!editing || !window.confirm('删除此记录？')) return
@@ -500,6 +473,49 @@ export function Entry() {
       showToast('已删除')
       nav(-1)
     }
+  }
+
+  const fromAcc = fromId ? accMap.get(fromId) : undefined
+  const toAcc = toId ? accMap.get(toId) : undefined
+  const catIcon = catSide === 'expense' ? (catMap.get(childId ?? '')?.icon ?? catMap.get(parentId ?? '')?.icon) : catSide === 'income' ? catMap.get(incomeCatId ?? '')?.icon : undefined
+  const planText = plan
+    ? `每期¥${fmtYuan(plan[0].amount)}` +
+      (plan.length > 1 && plan[plan.length - 1].amount !== plan[0].amount ? `，最后一期¥${fmtYuan(plan[plan.length - 1].amount)}` : '') +
+      ' · ' +
+      (plan.length <= 3
+        ? plan.map((x) => `${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8))}`).join('、') + '到期'
+        : `${Number(plan[0].date.slice(5, 7))}/${Number(plan[0].date.slice(8))}起，到${plan[plan.length - 1].ym.slice(0, 4)}年${Number(plan[plan.length - 1].ym.slice(5, 7))}月`)
+    : ''
+  const panelTitle =
+    panel === 'cat'
+      ? offset
+        ? catSide === 'expense'
+          ? '从哪类支出里扣'
+          : '从哪类收入里扣'
+        : saveAfterPick
+          ? catSide === 'expense' && parentId
+            ? '请选择二级分类'
+            : '请选择分类'
+          : '分类'
+      : panel === 'acc'
+        ? '账户'
+        : panel === 'from'
+          ? '转出'
+          : panel === 'to'
+            ? '转入'
+            : '分期'
+  function togglePanel(p: Panel) {
+    setMenuOpen(false)
+    setPanel(panel === p ? 'keys' : p)
+  }
+  function pickAccount(id: string | null) {
+    if (panel === 'acc') {
+      setAccountTouched(true)
+      setAccountId(id)
+    } else if (panel === 'from') {
+      setFromId(id)
+    } else setToId(id)
+    setPanel('keys')
   }
 
   const typeOptions: { id: TxType; label: string }[] = [
@@ -542,6 +558,7 @@ export function Entry() {
                     setLinkId(null)
                   }
                   setAdding(false)
+                  setPanel('keys')
                 }}
               >
                 {o.label}
@@ -550,211 +567,175 @@ export function Entry() {
           </div>
         </div>
 
-        <div className="flex items-end justify-end gap-2 py-3 min-h-16">
-          {/* 左边原来空着：写上现在选的是什么，抵消选好了写抵的是哪一笔（用户 2026-12-01 看原型定的） */}
-          <span className="flex-1 min-w-0 truncate text-sm text-muted pb-1.5">{summary}</span>
-          {type === 'adjust' ? (
-            <button type="button" className="chip" onClick={() => setNeg(!neg)}>
-              {neg ? '−' : '+'}
+        {/* 收据：金额、分类、账户、分期、备注一张卡。点哪一行，下半屏换成那一行的面板 */}
+        <div className="rounded-2xl bg-card border border-line">
+          <div className="flex items-end gap-2 px-3.5 pt-3 pb-2.5" onClick={() => setPanel('keys')}>
+            <button
+              type="button"
+              className={`chip shrink-0 mb-1 ${date !== today() ? 'on' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                setDateOpen(true)
+              }}
+            >
+              {fmtDateRel(date)}
             </button>
-          ) : null}
-          {/* 没输入时整个数字是灰的（占位），一输入就变成这一类型的颜色。
-              原来是「0 用类型色 + .00 用灰色」，看起来像一个数字被涂了两种颜色。 */}
-          <span className={`num text-4xl font-semibold ${amount === '' ? 'text-muted' : amountColor}`}>
-            <span className="text-2xl mr-1">¥</span>
-            {type === 'adjust' && neg ? '-' : ''}
-            {amount || '0.00'}
-          </span>
-        </div>
-
-
-        {/* 「抵消」亮着时分类是另一边的，上面只留一行标题说明在扣哪边（开关本身在底下那排胶囊里） */}
-        {linkSide ? (
-          linked ? (
-            <div className="mb-3">
-              <div className="w-full rounded-xl px-3 py-2.5 flex items-center gap-3 bg-brand-soft border border-brand">
-                <button type="button" className="flex-1 min-w-0 text-left" onClick={() => setPickOpen(true)}>
-                  <span className="block text-xs text-muted">抵这一笔</span>
-                  <span className="block text-[14px] truncate">
-                    {linkName(linked)} · {md(linked.date)}
-                    {linked.category_id && catMap.get(linked.category_id) && linked.note ? ` · ${catMap.get(linked.category_id)!.name}` : ''}
-                  </span>
-                </button>
-                <span className={`num text-[15px] shrink-0 ${linked.type === 'expense' ? 'text-expense' : 'text-income'}`}>
-                  {linked.type === 'expense' ? '-' : '+'}
-                  {fmtYuan(linked.amount)}
-                </span>
-                <button type="button" className="text-muted text-lg px-1 shrink-0" aria-label="不抵这一笔" onClick={() => setLinkId(null)}>
-                  ✕
-                </button>
-              </div>
-              {linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">此前已{linked.type === 'expense' ? '退' : '扣'}¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
-              {cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">超出{linkLeft < linked.amount ? '剩余' : '此笔'}¥{fmtYuan(Math.max(0, linkLeft))}，请核对</div> : null}
-            </div>
-          ) : (
-            <button type="button" className="w-full rounded-xl bg-card border border-line px-3 py-2.5 mb-2 flex items-center justify-between text-sm" onClick={() => setPickOpen(true)}>
-              <span>
-                抵哪一笔{linkSide === 'expense' ? '支出' : '收入'} <span className="text-muted">· 可不选</span>
-              </span>
-              <span className="text-brand-ink">选择 ›</span>
-            </button>
-          )
-        ) : null}
-        {offset && catSide && !linked ? <div className="text-xs text-muted mb-1">{catSide === 'expense' ? '从哪类支出里扣' : '从哪类收入里扣'}</div> : null}
-
-        {catSide === 'expense' && !linked ? (
-          <>
-            <ChipGroup options={parents.map((p) => ({ id: p.id, label: p.name, icon: p.icon }))} value={parentId} onChange={pickParent} className="mb-2" />
-            <div className="rounded-xl bg-card border border-line p-2 mb-3">
-              <ChipGroup
-                options={children.map((c) => ({ id: c.id, label: c.name }))}
-                value={childId}
-                onChange={(id) => {
-                  setChildId(id)
-                  setAdding(false)
+            <span className="flex-1" />
+            {type === 'adjust' ? (
+              <button
+                type="button"
+                className="chip mb-1"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setNeg(!neg)
                 }}
-                extra={<AddChip adding={adding} value={newName} onChange={setNewName} onOpen={() => setAdding(true)} onSubmit={submitNewCategory} onCancel={() => setAdding(false)} />}
+              >
+                {neg ? '−' : '+'}
+              </button>
+            ) : null}
+            {/* 没输入时整个数字是灰的（占位），一输入就变成这一类型的颜色 */}
+            <span className={`num text-4xl font-semibold ${amount === '' ? 'text-muted' : amountColor}`}>
+              <span className="text-2xl mr-1">¥</span>
+              {type === 'adjust' && neg ? '-' : ''}
+              {amount || '0.00'}
+            </span>
+          </div>
+
+          {type === 'transfer' ? (
+            <>
+              <Row label="转出" on={panel === 'from'} icon={fromAcc ? <AccountIcon name={fromAcc.name} size={22} /> : null} value={fromAcc?.name ?? <span className="text-muted">请选择</span>} onClick={() => togglePanel('from')} />
+              <Row label="转入" on={panel === 'to'} icon={toAcc ? <AccountIcon name={toAcc.name} size={22} /> : null} value={toAcc?.name ?? <span className="text-muted">请选择</span>} onClick={() => togglePanel('to')} />
+            </>
+          ) : (
+            <>
+              {/* 开了「抵消」：多一行「抵哪一笔」，选好了分类那行收起来（分类跟着那一笔） */}
+              {linkSide ? (
+                <Row
+                  label="抵"
+                  on={false}
+                  value={linked ? `${linkName(linked)} · ${md(linked.date)}` : <span className="text-muted">哪一笔{linkSide === 'expense' ? '支出' : '收入'} · 可不选</span>}
+                  right={
+                    linked ? (
+                      <>
+                        <span className={`num text-[15px] shrink-0 ${linked.type === 'expense' ? 'text-expense' : 'text-income'}`}>
+                          {linked.type === 'expense' ? '-' : '+'}
+                          {fmtYuan(linked.amount)}
+                        </span>
+                        <span
+                          role="button"
+                          className="text-muted text-lg px-1 shrink-0"
+                          aria-label="不抵这一笔"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setLinkId(null)
+                          }}
+                        >
+                          ✕
+                        </span>
+                      </>
+                    ) : null
+                  }
+                  onClick={() => {
+                    setPanel('keys')
+                    setPickOpen(true)
+                  }}
+                />
+              ) : null}
+              {catSide && !linked ? (
+                <Row
+                  label={offset ? '扣自' : '分类'}
+                  on={panel === 'cat'}
+                  icon={catIcon ? <CatIcon icon={catIcon} size={22} /> : null}
+                  value={catSide === 'expense' && parentId && children.length > 0 && !childId ? <>{catMap.get(parentId)?.name} · <span className="text-muted">请选择</span></> : summary || <span className="text-muted">请选择</span>}
+                  onClick={() => togglePanel('cat')}
+                />
+              ) : null}
+              <Row
+                label="账户"
+                on={panel === 'acc'}
+                icon={accountId && accMap.get(accountId) ? <AccountIcon name={accMap.get(accountId)!.name} size={22} /> : null}
+                value={accountId ? (accMap.get(accountId)?.name ?? '') : '不指定'}
+                onClick={() => togglePanel('acc')}
               />
-            </div>
-          </>
-        ) : null}
+              {onCredit ? (
+                <Row
+                  label="分期"
+                  on={panel === 'inst'}
+                  value={
+                    <>
+                      {inst === 'custom' ? (instOk ? `${instN}期` : '自定义') : INST_OPTS.find((o) => o.id === inst)?.label}
+                      {plan && plan.length > 1 ? <span className="text-muted num"> · 每期¥{fmtYuan(plan[0].amount)}</span> : null}
+                    </>
+                  }
+                  onClick={() => togglePanel('inst')}
+                />
+              ) : null}
+            </>
+          )}
 
-        {catSide === 'income' && !linked ? (
-          <div className="rounded-xl bg-card border border-line p-2 mb-3">
-            <ChipGroup
-              options={incomeCats.map((c) => ({ id: c.id, label: c.name }))}
-              value={incomeCatId}
-              onChange={(id) => {
-                setIncomeCatId(id)
-                setAdding(false)
-              }}
-              extra={<AddChip adding={adding} value={newName} onChange={setNewName} onOpen={() => setAdding(true)} onSubmit={submitNewCategory} onCancel={() => setAdding(false)} />}
-            />
-          </div>
-        ) : null}
-
-        {type === 'transfer' ? (
-          <div className="mb-3">
-            <div className="text-xs text-muted mb-1">转出</div>
-            <div className="mb-2">
-              <AccountPicker assets={assets} credits={credits} value={fromId} onChange={setFromId} />
-            </div>
-            <div className="text-xs text-muted mb-1">转入</div>
-            <AccountPicker assets={assets} credits={credits} value={toId} onChange={setToId} exclude={fromId} preferred={mem.toId} />
-          </div>
-        ) : (
-          <div className="mb-3">
-            <div className="text-xs text-muted mb-1">账户</div>
-            <AccountPicker
-              assets={assets}
-              credits={credits}
-              value={accountId}
-              allowNone
-              preferred={mem.accountId}
-              onChange={(id) => {
-                setAccountTouched(true)
-                setAccountId(id === NO_ACCOUNT ? null : id)
-              }}
-            />
-            {onCredit ? (
-              <div className="mt-3">
-                {/* 到期日由账户的还款日决定，不再是写死的「下个月」：京东 17 号的话
-                    9/6 下单就是 9/17 到期。所以这行提示要跟着账户变。 */}
-                <div className="text-xs text-muted mb-1">
-                  分期{creditAcc?.repay_day ? ` · 每月${creditAcc.repay_day}日还款` : ''}
-                </div>
-                <ChipGroup options={INST_OPTS} value={inst} onChange={setInst} />
-                {inst === 'custom' ? (
-                  <input
-                    inputMode="numeric"
-                    autoFocus
-                    className="mt-2 w-28 bg-bg rounded-xl px-3 py-2 text-sm num"
-                    placeholder={`期数 2–${INST_MAX}`}
-                    value={customInst}
-                    onChange={(e) => setCustomInst(e.target.value.replace(/\D/g, ''))}
-                  />
+          <div className="flex items-center gap-2 px-3.5 py-2 border-t border-line">
+            <span className="text-sm text-muted w-10 shrink-0">备注</span>
+            <input className="flex-1 min-w-0 bg-transparent py-1.5 outline-none" placeholder="选填" value={note} onChange={(e) => setNote(e.target.value)} onFocus={() => setPanel('keys')} />
+            {/* 「抵消」「外面隐藏」收进「⋯」；开着的在这里露一个亮着的胶囊，点它就关（用户 2026-12-01 看原型定的） */}
+            {offset && canOffset ? (
+              <button type="button" className="chip on shrink-0" onClick={() => toggleOffset(false)}>
+                抵消
+              </button>
+            ) : null}
+            {hidden && canHide ? (
+              <button type="button" className="chip on shrink-0" onClick={() => setHidden(false)}>
+                外面隐藏
+              </button>
+            ) : null}
+            {canOffset || canHide ? (
+              <span className="relative shrink-0">
+                <button type="button" className="chip" style={{ padding: '8px 12px' }} aria-label="更多" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+                  ⋯
+                </button>
+                {menuOpen ? (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
+                    <div className="absolute right-0 top-11 z-40 w-60 bg-card rounded-2xl shadow-lg border border-line px-3.5 py-1">
+                      {canOffset ? (
+                        <div className="flex items-center justify-between gap-3 py-2.5">
+                          <span>
+                            抵消<span className="text-xs text-muted"> · {type === 'income' ? '退款' : '垫付'}</span>
+                          </span>
+                          <Switch
+                            on={offset}
+                            label="抵消"
+                            onChange={(v) => {
+                              toggleOffset(v)
+                              setMenuOpen(false)
+                            }}
+                          />
+                        </div>
+                      ) : null}
+                      {canHide ? (
+                        <div className={`flex items-center justify-between gap-3 py-2.5 ${canOffset ? 'border-t border-line' : ''}`}>
+                          <span>外面隐藏</span>
+                          <Switch
+                            on={hidden}
+                            label="外面隐藏"
+                            onChange={(v) => {
+                              setHidden(v)
+                              setMenuOpen(false)
+                            }}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  </>
                 ) : null}
-                {plan ? (
-                  <div className="text-[11px] text-muted mt-1.5 num">
-                    每期¥{fmtYuan(plan[0].amount)}
-                    {plan.length > 1 && plan[plan.length - 1].amount !== plan[0].amount ? `，最后一期¥${fmtYuan(plan[plan.length - 1].amount)}` : ''}
-                    {' · '}
-                    {plan.length <= 3
-                      ? plan.map((x) => `${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8))}`).join('、') + '到期'
-                      : `${Number(plan[0].date.slice(5, 7))}/${Number(plan[0].date.slice(8))}起，到${plan[plan.length - 1].ym.slice(0, 4)}年${Number(plan[plan.length - 1].ym.slice(5, 7))}月`}
-                  </div>
-                ) : null}
-              </div>
+              </span>
             ) : null}
           </div>
-        )}
+        </div>
 
-        <div className="flex items-center gap-2 text-sm mb-2">
-          <button type="button" className={`chip ${date !== today() ? 'on' : ''}`} onClick={() => setDateOpen(true)}>
-            {fmtDateRel(date)}
-          </button>
-          <button type="button" className={`chip flex-1 min-w-0 text-left truncate ${note ? '' : 'text-muted'}`} onClick={toggleNote}>
-            {note || '备注'}
-          </button>
-          {/* 「抵消」「外面隐藏」收进「⋯」；开着的在这里露一个亮着的胶囊，点它就关（用户 2026-12-01 看原型定的） */}
-          {offset && canOffset ? (
-            <button type="button" className="chip on shrink-0" onClick={() => toggleOffset(false)}>
-              抵消
-            </button>
-          ) : null}
-          {hidden && canHide ? (
-            <button type="button" className="chip on shrink-0" onClick={() => setHidden(false)}>
-              外面隐藏
-            </button>
-          ) : null}
-          {canOffset || canHide ? (
-            <span className="relative shrink-0">
-              <button type="button" className="chip" style={{ padding: '8px 12px' }} aria-label="更多" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-                ⋯
-              </button>
-              {menuOpen ? (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-                  <div className="absolute right-0 bottom-11 z-40 w-60 bg-card rounded-2xl shadow-lg border border-line px-3.5 py-1">
-                    {canOffset ? (
-                      <div className="flex items-center justify-between gap-3 py-2.5">
-                        <span>
-                          抵消<span className="text-xs text-muted"> · {type === 'income' ? '退款' : '垫付'}</span>
-                        </span>
-                        <Switch
-                          on={offset}
-                          label="抵消"
-                          onChange={(v) => {
-                            toggleOffset(v)
-                            setMenuOpen(false)
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                    {canHide ? (
-                      <div className={`flex items-center justify-between gap-3 py-2.5 ${canOffset ? 'border-t border-line' : ''}`}>
-                        <span>外面隐藏</span>
-                        <Switch
-                          on={hidden}
-                          label="外面隐藏"
-                          onChange={(v) => {
-                            setHidden(v)
-                            setMenuOpen(false)
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-        <div className={`expand ${more ? 'open' : ''}`}>
-          <div>
-            <input ref={noteRef} className="w-full rounded-xl bg-card border border-line px-3 py-2 mb-3" placeholder="备注" value={note} onChange={(e) => setNote(e.target.value)} />
-          </div>
-        </div>
+        {linked && linkLeft < linked.amount ? <div className="text-[12px] text-muted mt-1.5 px-1">此前已{linked.type === 'expense' ? '退' : '扣'}¥{fmtYuan(linked.amount - linkLeft)}</div> : null}
+        {linked && cents > linkLeft ? <div className="text-[12px] text-expense mt-1 px-1">超出{linkLeft < linked.amount ? '剩余' : '此笔'}¥{fmtYuan(Math.max(0, linkLeft))}，请核对</div> : null}
+        {plan ? <div className="text-[11px] text-muted mt-1.5 px-1 num">{planText}</div> : null}
+
         <DatePicker
           open={dateOpen}
           value={date}
@@ -785,7 +766,118 @@ export function Entry() {
         ) : null}
       </div>
 
-      <Keypad onInput={(k) => setAmount((a) => nextAmount(a, k))} onSave={save} saveLabel={editing ? '更新' : '保存'} disabled={busy} />
+      {/* 下半屏：键盘和各面板同一个高度（Toast 的抬升距离按键盘高度算），换来换去收据不跳 */}
+      <div className="shrink-0 bg-bg" style={{ height: 'calc(264px + env(safe-area-inset-bottom))' }}>
+        {panel === 'keys' ? (
+          <Keypad onInput={(k) => setAmount((a) => nextAmount(a, k))} onSave={save} saveLabel={editing ? '更新' : '保存'} disabled={busy} />
+        ) : (
+          <div className="h-full flex flex-col border-t border-line">
+            <div className="flex items-center justify-between px-4 h-10 shrink-0">
+              <span className="text-sm text-muted">{panelTitle}</span>
+              <button type="button" className="text-sm text-brand-ink px-2 py-1" onClick={() => setPanel('keys')}>
+                完成
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+8px)]">
+              {panel === 'cat' && catSide === 'expense' ? (
+                <>
+                  <div className="flex gap-1.5 overflow-x-auto no-scrollbar px-3 pb-2">
+                    {parents.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          pickParent(p.id)
+                          // 没有二级的大类点了就算选好
+                          if (childOrderByUse(txs, cats, p.id).length === 0) setPanel('keys')
+                        }}
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-sm ${parentId === p.id ? 'bg-ink text-white' : 'bg-card border border-line'}`}
+                      >
+                        <CatIcon icon={p.icon} size={16} />
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-5 gap-1 px-3">
+                    {children.map((c) => (
+                      <Tile
+                        key={c.id}
+                        on={childId === c.id}
+                        icon={<CatIcon icon={c.icon} size={28} fallback={c.name.slice(0, 1)} />}
+                        label={c.name}
+                        onClick={() => {
+                          setChildId(c.id)
+                          setAdding(false)
+                          setPanel('keys')
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div className="px-3 pt-1.5">
+                    <AddChip adding={adding} value={newName} onChange={setNewName} onOpen={() => setAdding(true)} onSubmit={submitNewCategory} onCancel={() => setAdding(false)} />
+                  </div>
+                </>
+              ) : null}
+              {panel === 'cat' && catSide === 'income' ? (
+                <>
+                  <div className="grid grid-cols-5 gap-1 px-3">
+                    {incomeCats.map((c) => (
+                      <Tile
+                        key={c.id}
+                        on={incomeCatId === c.id}
+                        icon={<CatIcon icon={c.icon} size={28} fallback={c.name.slice(0, 1)} />}
+                        label={c.name}
+                        onClick={() => {
+                          setIncomeCatId(c.id)
+                          setAdding(false)
+                          setPanel('keys')
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div className="px-3 pt-1.5">
+                    <AddChip adding={adding} value={newName} onChange={setNewName} onOpen={() => setAdding(true)} onSubmit={submitNewCategory} onCancel={() => setAdding(false)} />
+                  </div>
+                </>
+              ) : null}
+              {panel === 'acc' || panel === 'from' || panel === 'to' ? (
+                <div className="grid grid-cols-5 gap-1 px-3">
+                  {[...assets, ...credits]
+                    .filter((a) => panel !== 'to' || a.id !== fromId)
+                    .map((a) => (
+                      <Tile key={a.id} bare on={(panel === 'acc' ? accountId : panel === 'from' ? fromId : toId) === a.id} icon={<AccountIcon name={a.name} size={44} />} label={a.name} onClick={() => pickAccount(a.id)} />
+                    ))}
+                  {panel === 'acc' ? <Tile on={accountId === null} icon={<span className="text-muted text-sm">无</span>} label="不指定" onClick={() => pickAccount(null)} /> : null}
+                </div>
+              ) : null}
+              {panel === 'inst' ? (
+                <div className="px-4">
+                  {creditAcc?.repay_day ? <div className="text-xs text-muted mb-2">每月{creditAcc.repay_day}日还款</div> : null}
+                  <ChipGroup
+                    options={INST_OPTS}
+                    value={inst}
+                    onChange={(v) => {
+                      setInst(v)
+                      if (v !== 'custom') setPanel('keys')
+                    }}
+                  />
+                  {inst === 'custom' ? (
+                    <input
+                      inputMode="numeric"
+                      autoFocus
+                      className="mt-2 w-28 bg-card border border-line rounded-xl px-3 py-2 text-sm num"
+                      placeholder={`期数 2–${INST_MAX}`}
+                      value={customInst}
+                      onChange={(e) => setCustomInst(e.target.value.replace(/\D/g, ''))}
+                    />
+                  ) : null}
+                  {plan ? <div className="text-[11px] text-muted mt-2 num">{planText}</div> : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
