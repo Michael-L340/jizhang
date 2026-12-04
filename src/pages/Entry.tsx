@@ -803,7 +803,7 @@ export function Entry() {
                       <Tile
                         key={c.id}
                         on={childId === c.id}
-                        icon={<CatIcon icon={c.icon} size={28} fallback={c.name.slice(0, 1)} />}
+                        icon={<CatIcon icon={c.icon} size={30} className="text-[26px] leading-none" fallback={c.name.slice(0, 1)} />}
                         label={c.name}
                         onClick={() => {
                           setChildId(c.id)
@@ -825,7 +825,7 @@ export function Entry() {
                       <Tile
                         key={c.id}
                         on={incomeCatId === c.id}
-                        icon={<CatIcon icon={c.icon} size={28} fallback={c.name.slice(0, 1)} />}
+                        icon={<CatIcon icon={c.icon} size={30} className="text-[26px] leading-none" fallback={c.name.slice(0, 1)} />}
                         label={c.name}
                         onClick={() => {
                           setIncomeCatId(c.id)
