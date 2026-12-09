@@ -21,6 +21,7 @@ import type { Transaction } from '../types'
 import { CHILD_NONE, CREDIT_ALL, describeFilter, effectiveFilter, filterFromQuery, isFiltered, matchesFilter, NO_FILTER, type LedgerFilter } from '../lib/filter'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
 import { useActiveAccounts, useStore } from '../lib/store'
+import { editPathOf } from '../lib/repayLink'
 
 const TYPE_OPTS: { id: string; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -34,6 +35,7 @@ export function Ledger() {
   const txs = useStore((s) => s.transactions)
   const cats = useStore((s) => s.categories)
   const accounts = useActiveAccounts()
+  const allAccounts = useStore((s) => s.accounts)
   const mode = useStore((s) => s.mode)
   const fadj = useStore((s) => s.facade_adjusts)
   const byRepay = useRepayOpts()
@@ -458,7 +460,7 @@ export function Ledger() {
                     tx={t}
                     accounts={accMap}
                     categories={catMap}
-                    onClick={() => nav(`/add?id=${t.id}`)}
+                    onClick={() => nav(editPathOf(t, txs, allAccounts))}
                     origin={links.originOf.get(t.id)}
                     taken={links.takenOf.get(t.id)}
                     onOrigin={() => {

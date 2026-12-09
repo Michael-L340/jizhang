@@ -18,6 +18,7 @@ import { guessIcon } from '../lib/icons'
 import { fmtYuan, parseYuan } from '../lib/money'
 import { offsetLinks } from '../lib/offsetLink'
 import { useActiveAccounts, useStore } from '../lib/store'
+import { editPathOf, panelRepayOf } from '../lib/repayLink'
 import type { Transaction, TxType } from '../types'
 
 const MEM_KEY = 'jz_entry_memory_v1'
@@ -105,6 +106,12 @@ export function Entry() {
   useEffect(() => {
     if (mode === 'outer' && source?.hidden) nav('/', { replace: true })
   }, [mode, source, nav])
+  // 勾了单、挂着差额的白条还款（和它的差额校准）只在白条面板里改（lib/repayLink.ts，用户 2026-12-09 选的「甲」）：
+  // 从搜索、首页或别的入口进到这里的，也转过去。「再记一笔」（copy）不转，记出来的是一笔新的普通转账
+  const allAccounts = useStore((s) => s.accounts)
+  useEffect(() => {
+    if (editing && panelRepayOf(editing, txs, allAccounts)) nav(editPathOf(editing, txs, allAccounts), { replace: true })
+  }, [editing, txs, allAccounts, nav])
   const memRef = useRef<Memory>(loadLocal(MEM_KEY, DEFAULT_MEM))
   const mem = memRef.current
 

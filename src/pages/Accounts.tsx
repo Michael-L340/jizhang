@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { AccountIcon, accountColor } from '../components/AccountIcon'
 import { CatIcon } from '../components/CatIcon'
 import { ChipGroup } from '../components/ChipGroup'
@@ -339,19 +339,50 @@ export function Accounts() {
     setDiffTo(null)
   }
 
-  /** 点最近的某笔还款：把它的金额和勾选装回面板，改完保存 */
-  function editRepay(t: Transaction) {
+  /** 点最近的某笔还款：把它的金额和勾选装回面板，改完保存。acc 给从流水页跳过来的那条路用（那时 creditTarget2 还没生效） */
+  function editRepay(t: Transaction, acc: Account | null = creditTarget2) {
     setEditingRepay(t)
     // settles 存的是整单 id，而清单的键带期数。能被结清的只有「一次还清」的单，所以固定是 #1；
     // 分期勾的那几期存在 settle_parts 里，本来就是「哪一单#第几期」（0016 之前的还款没有，分期那几行就不勾）
     setPicked(new Set([...(t.settles ?? []).map((id) => `${id}#1`), ...(t.settle_parts ?? [])]))
     setRepayInput(yuanStr(t.amount))
     // 当时记了差额校准的，就是「勾上的全部算还清」；没记的就是钱照旧往前顶。改的时候默认照原样
-    const had = creditTarget2 ? diffsOf(t.id, creditTarget2).length > 0 : false
+    const had = acc ? diffsOf(t.id, acc).length > 0 : false
     setLessMode(had ? 'free' : 'later')
     setMoreMode(had ? 'fee' : 'ahead')
-    setDiffTo(creditTarget2 ? (diffsOf(t.id, creditTarget2)[0]?.settles?.[1] ?? null) : null)
+    setDiffTo(acc ? (diffsOf(t.id, acc)[0]?.settles?.[1] ?? null) : null)
   }
+
+  // 从流水页点了一笔勾了单 / 挂着差额的还款（lib/repayLink.ts，用户 2026-12-09 选的「甲」）：
+  // 直接打开那个白条的面板、进「编辑还款」；面板一关（保存、删除、点外面）就回流水页
+  const nav = useNavigate()
+  const [params, setParams] = useSearchParams()
+  /** 跳过来的那一下置 pending，等面板真的打开了才转成 backOnClose（同一轮里面板的 state 还没生效，不能直接判「关了」） */
+  const pendingBack = useRef(false)
+  const backOnClose = useRef(false)
+  const repayParam = params.get('repay')
+  useEffect(() => {
+    if (!repayParam) return
+    const t = txs.find((x) => x.id === repayParam && x.type === 'transfer')
+    const acc = t ? credits.find((c) => c.id === t.to_account_id) ?? null : null
+    if (!t && !txs.length) return // 账本还没出来，等一下
+    setParams({}, { replace: true })
+    if (!t || !acc) return
+    openCredit(acc)
+    editRepay(t, acc)
+    pendingBack.current = true
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repayParam, txs, credits])
+  useEffect(() => {
+    if (creditTarget2) {
+      if (pendingBack.current) backOnClose.current = true
+      pendingBack.current = false
+      return
+    }
+    if (!backOnClose.current) return
+    backOnClose.current = false
+    nav(-1)
+  }, [creditTarget2, nav])
 
   /**
    * 「本期已还过款，这笔可能算下期」那几笔，用户逐笔定（0015 due_shift，2026-12-01）：

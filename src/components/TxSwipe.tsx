@@ -4,6 +4,7 @@ import { DatePicker } from './DatePicker'
 import { amountText } from './TxRow'
 import { effectiveSwipe, readSwipe, SWIPE_KEY, SWIPE_LABEL, swipeOffset, swipeOutcome, SWIPE_DEAD_PX, type SwipeAction, type SwipeConfig } from '../lib/gesture'
 import { useActiveAccounts, useStore } from '../lib/store'
+import { editPathOf, panelRepayOf, repayDiffsOf } from '../lib/repayLink'
 import type { Transaction } from '../types'
 
 interface Props {
@@ -34,19 +35,34 @@ export function TxSwipe({ tx, children }: Props) {
   const start = useRef<{ x: number; y: number; id: number; horizontal: boolean | null } | null>(null)
 
   async function run(action: SwipeAction) {
-    if (action === 'edit') nav(`/add?id=${tx.id}`)
+    const st = useStore.getState()
+    if (action === 'edit') nav(editPathOf(tx, st.transactions, st.accounts))
     else if (action === 'duplicate') nav(`/add?copy=${tx.id}`)
     else if (action === 'date') setDateOpen(true)
     else if (action === 'delete') {
       // 不弹确认框，靠撤销兜底：撤销 = 原样再记一笔（同一个 id，云端已删就是干净的插入；没网时队列里的「删」被「加」覆盖）
+      // 白条还款挂着的差额校准一起删、一起撤销（留着就成了一条没头没尾的校准，去抵别的单）
+      const diffs = repayDiffsOf(tx, st.transactions, st.accounts)
       const ok = await removeTx(tx.id)
-      if (ok) showToast(`已删除 ${amountText(tx)}`, async () => void (await addTx(tx)))
+      if (!ok) return
+      for (const d of diffs) await removeTx(d.id)
+      showToast(`已删除 ${amountText(tx)}`, async () => {
+        if (await addTx(tx)) for (const d of diffs) await addTx(d)
+      })
     } else if (action === 'hide') {
       // 只有里页面、且不涉及白条（白条不参与里外）才切换；外页面根本走不到这里（effectiveSwipe 已换成 none）
       const credit = new Set(accounts.filter((a) => a.kind === 'credit').map((a) => a.id))
       const touchesCredit = (tx.account_id !== null && credit.has(tx.account_id)) || (tx.to_account_id !== null && credit.has(tx.to_account_id))
       if (mode === 'inner' && !touchesCredit) await editTx({ ...tx, hidden: tx.hidden ? null : true })
     }
+  }
+
+  /** 改日期。白条还款和挂在它上面的差额校准一起挪（点哪条都一样），差额的日子永远跟着还款 */
+  async function moveDate(d: string) {
+    const st = useStore.getState()
+    const repay = panelRepayOf(tx, st.transactions, st.accounts)
+    const group = repay ? [repay, ...repayDiffsOf(repay, st.transactions, st.accounts)] : [tx]
+    for (const t of group) if (t.date !== d && !(await editTx({ ...t, date: d }))) return
   }
 
   const onDown = (e: React.PointerEvent) => {
@@ -108,7 +124,7 @@ export function TxSwipe({ tx, children }: Props) {
           open={dateOpen}
           value={tx.date}
           onPick={(d) => {
-            if (d !== tx.date) void editTx({ ...tx, date: d })
+            if (d !== tx.date) void moveDate(d)
           }}
           onClose={() => setDateOpen(false)}
         />
