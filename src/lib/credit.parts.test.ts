@@ -205,7 +205,7 @@ describe('勾选的存取', () => {
     const { readFileSync } = await import('node:fs')
     const acc = readFileSync(new URL('../pages/Accounts.tsx', import.meta.url), 'utf8')
     expect(acc).toContain('settle_parts: partsOfPicked(),')
-    expect(acc).toContain('settles: settlesOfPicked(), settle_parts: partsOfPicked() }')
+    expect(acc).toMatch(/amount: repayCents,\s+settles: settlesOfPicked\(\),\s+settle_parts: partsOfPicked\(\),\s+}/)
     expect(acc).toContain("...(t.settle_parts ?? [])")
     const entry = readFileSync(new URL('../pages/Entry.tsx', import.meta.url), 'utf8')
     expect(entry).toContain('settle_parts: editing?.settle_parts ?? null,')

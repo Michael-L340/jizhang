@@ -197,6 +197,9 @@ export function Accounts() {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   /** 正在修改的那笔还款；null = 在记新的一笔 */
   const [editingRepay, setEditingRepay] = useState<Transaction | null>(null)
+  /** 编辑还款时的付款账户和备注（用户 2026-12-09：这种还款只能在面板里改，这两样也要能改）。不动「我一般用哪个还」那个偏好 */
+  const [editFrom, setEditFrom] = useState<string | null>(null)
+  const [editNote, setEditNote] = useState('')
   // 改某笔还款时要把它自己排除掉，否则被它结清的那几单不在账单里，取消都取消不了
   const bill = useMemo(() => (creditTarget2 ? creditBill(txs, creditTarget2, today0, editingRepay?.id) : null), [txs, creditTarget2, today0, editingRepay])
   /** 本期 + 往后，合成一份可勾选的清单。往后那几行勾上就是提前还 */
@@ -342,6 +345,9 @@ export function Accounts() {
   /** 点最近的某笔还款：把它的金额和勾选装回面板，改完保存。acc 给从流水页跳过来的那条路用（那时 creditTarget2 还没生效） */
   function editRepay(t: Transaction, acc: Account | null = creditTarget2) {
     setEditingRepay(t)
+    setEditFrom(t.account_id)
+    setEditNote(t.note ?? '')
+    setFromOpen(false)
     // settles 存的是整单 id，而清单的键带期数。能被结清的只有「一次还清」的单，所以固定是 #1；
     // 分期勾的那几期存在 settle_parts 里，本来就是「哪一单#第几期」（0016 之前的还款没有，分期那几行就不勾）
     setPicked(new Set([...(t.settles ?? []).map((id) => `${id}#1`), ...(t.settle_parts ?? [])]))
@@ -588,7 +594,14 @@ export function Accounts() {
     const credit = creditTarget2
     setBusy(true)
     if (editingRepay) {
-      const next: Transaction = { ...editingRepay, amount: repayCents, settles: settlesOfPicked(), settle_parts: partsOfPicked() }
+      const next: Transaction = {
+        ...editingRepay,
+        account_id: editFrom ?? editingRepay.account_id,
+        note: editNote.trim() || null,
+        amount: repayCents,
+        settles: settlesOfPicked(),
+        settle_parts: partsOfPicked(),
+      }
       const ok = await editTx(next)
       if (ok) {
         // 差额校准跟着改：要的话改第一条（没有就加一条），多的删掉；不要了就全删
@@ -947,9 +960,11 @@ export function Accounts() {
               </div>
               <div className="flex items-center gap-2 mt-1.5">
                 {editingRepay ? (
-                  <span className="text-sm text-muted flex-1 min-w-0 truncate">
-                    {editingRepay.account_id ? nameOf(editingRepay.account_id) : '?'} → {creditTarget2.name}
-                  </span>
+                  <button type="button" className="flex items-center gap-1.5 text-sm min-w-0 flex-1" onClick={() => setFromOpen(!fromOpen)}>
+                    {editFrom ? <AccountIcon name={accMap.get(editFrom)?.name ?? ''} size={20} /> : null}
+                    <span className="truncate">{editFrom ? (accMap.get(editFrom)?.name ?? '?') : '?'}</span>
+                    <span className="text-muted text-xs shrink-0">→ {creditTarget2.name} ▾</span>
+                  </button>
                 ) : (
                   <button type="button" className="flex items-center gap-1.5 text-sm min-w-0 flex-1" onClick={() => setFromOpen(!fromOpen)}>
                     {fromAcc ? <AccountIcon name={fromAcc.name} size={20} /> : null}
@@ -965,15 +980,24 @@ export function Accounts() {
                   onChange={(e) => setRepayInput(e.target.value)}
                 />
               </div>
-              {fromOpen && !editingRepay ? (
+              {fromOpen ? (
                 <ChipGroup
                   options={assets.map((a) => ({ id: a.id, label: a.name, node: <AccountIcon name={a.name} size={18} /> }))}
-                  value={fromAcc?.id ?? ''}
+                  value={(editingRepay ? editFrom : fromAcc?.id) ?? ''}
                   onChange={(id) => {
-                    setRepayFrom(id)
+                    if (editingRepay) setEditFrom(id)
+                    else setRepayFrom(id)
                     setFromOpen(false)
                   }}
                   className="mt-2"
+                />
+              ) : null}
+              {editingRepay ? (
+                <input
+                  className="w-full mt-2 bg-bg rounded-xl px-3 py-1.5 text-sm"
+                  placeholder="备注（选填）"
+                  value={editNote}
+                  onChange={(e) => setEditNote(e.target.value)}
                 />
               ) : null}
               {/* 金额和勾的对不上：问一句差额是什么。默认「勾上的全部算还清」，差额记一条校准（用户选的「甲」） */}
