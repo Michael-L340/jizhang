@@ -122,6 +122,21 @@ function settlesOf(v: unknown, fail: Fail): string[] | null {
   return arr.length ? (arr as string[]) : null
 }
 
+/**
+ * 0016：还款勾了哪几单分期的第几期，每项「订单 id#期数」。旧备份没有这一列，按 null 处理；空数组也收成 null。
+ */
+function settlePartsOf(v: unknown, fail: Fail): string[] | null {
+  const a: unknown = v ?? null
+  if (a === null) return null
+  if (!Array.isArray(a)) fail(`的分期勾选不是一组「订单 id#期数」（读到 ${JSON.stringify(v)}）`)
+  const arr = a as unknown[]
+  for (const x of arr) {
+    const m = typeof x === 'string' ? /^(.+)#(\d{1,3})$/.exec(x) : null
+    if (!m || !isUuid(m[1]) || Number(m[2]) < 1) fail(`的分期勾选里有「${String(x)}」，不是「订单 id#期数」`)
+  }
+  return arr.length ? (arr as string[]) : null
+}
+
 /** 可空文本列：缺失和 null 一样，都写 null */
 function textOf(v: unknown, name: string, fail: Fail): string | null {
   const s: unknown = v ?? null
@@ -261,6 +276,7 @@ function readTransaction(v: unknown, i: number): Transaction {
     hidden: hiddenOf(r.hidden, fail),
     is_offset: offsetOf(r.is_offset, fail),
     due_shift: dueShiftOf(r.due_shift, fail),
+    settle_parts: settlePartsOf(r.settle_parts, fail),
     created_at: r.created_at as string,
   }
 }

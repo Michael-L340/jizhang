@@ -408,6 +408,8 @@ export function Entry() {
       hidden: hidden && canHide ? true : null, is_offset: offset && catSide !== null ? true : null,
       // 不带回去的话 api 写 null，用户在白条面板定的「算本期 / 算下期」就被抹了
       due_shift: dueShift,
+      // 还款勾了哪几期分期（0016）同样在白条面板里改，这一页原样带回去，不然从流水改个金额就把勾选抹了
+      settle_parts: editing?.settle_parts ?? null,
       created_at: editing?.created_at ?? nowIso(),
     }
     const ok = editing ? await editTx(tx) : await addTx(tx)

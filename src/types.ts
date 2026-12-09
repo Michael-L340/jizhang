@@ -86,6 +86,12 @@ export interface Transaction {
    * 可选字段：新建记录不用写；**编辑页改一笔支出时要原样带回去**，不然 api 写 null 就把用户定的抹了。
    */
   due_shift?: number | null
+  /**
+   * 0016：这笔还款勾了哪几单分期的第几期，每项 `订单id#期数`（2026-12-09 用户：「勾哪期就记哪期」）。
+   * 只对「转进白条账户」的转账有意义。creditBill 先把这笔钱给这几期（按到期先后），给满了剩下的才进「往前顶」的池子。
+   * 一次还清的单照旧走 settles。null / 没有 = 没指名（这一版之前的还款都是），照旧往前顶。
+   */
+  settle_parts?: string[] | null
   created_at: string // ISO
   /**
    * 内部用，**不存库**：compute.netBook 把「指定了抵哪一笔」的抵消挪到那一笔的日子和分类上时，

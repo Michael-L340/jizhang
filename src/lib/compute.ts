@@ -794,6 +794,8 @@ export interface BillRow {
    * 它们的钱只在这一单里补别的期的缺口。撤销这一期时一起删掉（不然删了前一条，后一条又顶上来）
    */
   dupes: string[]
+  /** 这一期是被哪几笔钱、哪天抵掉的（按日子先后），加起来 = paid。见 creditCore */
+  paidBy: PaidSlice[]
 }
 
 export interface CreditBill {
@@ -817,30 +819,75 @@ export interface CreditBill {
   afterRepayTotal: number
 }
 
+/** 一期被哪笔钱、哪天抵掉了多少（creditBill 的 BillRow.paidBy；甲「白条支出按还款日算」靠它） */
+export interface PaidSlice {
+  /** 抵掉它的那条记录：还款转账 / 「已经付过了」的标 / 白条上的退款或往上的校准 */
+  src: string
+  /** 那条记录的日子 */
+  date: string
+  cents: number
+}
+
+/** creditCore 吐出来的一期：排好期、算好已还，还没按「今天」分本期 / 往后 */
+interface CoreRow {
+  tx: Transaction
+  due: Installment
+  selectable: boolean
+  settledBy: string | null
+  paid: number
+  paidBy: PaidSlice[]
+  marks: string[]
+  dupes: string[]
+}
+
+/** 排队用的一笔钱：按日子、再按录入先后 */
+interface Chunk {
+  src: string
+  date: string
+  created: string
+  cents: number
+}
+const chunkCmp = (a: Chunk, b: Chunk) =>
+  (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || (a.created < b.created ? -1 : a.created > b.created ? 1 : 0) || (a.src < b.src ? -1 : a.src > b.src ? 1 : 0)
+
+/** 从排好队的几笔钱里依次取 want 分，记下每一分是谁出的 */
+function draw(q: Chunk[], want: number, out: PaidSlice[]): number {
+  let got = 0
+  while (got < want && q.length) {
+    const c = q[0]
+    const g = Math.min(c.cents, want - got)
+    if (g > 0) {
+      const last = out.at(-1)
+      if (last && last.src === c.src) last.cents += g
+      else out.push({ src: c.src, date: c.date, cents: g })
+      got += g
+      c.cents -= g
+    }
+    if (c.cents <= 0) q.shift()
+  }
+  return got
+}
+
 /**
- * 某个白条账户此刻的账单。面板按它来画：**一行 = 一期**，
- * 分期订单每期各占一行，所以各行加起来正好等于「本期该还」。
+ * 白条账单的核心：每一单排好期，再算每一期已还多少、是谁还的。和「今天」无关（本期 / 往后由 creditBill 再分）。
  *
- * 还款**从最早一期往后顶**，不再按「转账发生在哪个月」对账。旧口径漏了三种情况，
- * 都是 2026-09-08 实测出来的：提前还清之后每个月还继续要钱（而分期不能勾选结清，
- * 消都消不掉）、拼多多跨月还款不算数、京东逾期那一期下个月直接从账单里消失。
+ * 钱的去向按这个顺序定，前一步给了的后一步不再给：
+ * 1. 勾选结清（settles，一次还清的单）：整单算还清。
+ * 2. 「已经付过了」的标：只给它点的那一期。
+ * 3. 还款上勾了哪几期分期（settle_parts，0016）：这笔钱先给这几期（按到期先后），给满了剩下的才进池子。
+ * 4. 池子（没指名的还款、勾选之外剩下的钱、白条上的退款和往上的校准）：从最早到期的一期往后顶。
+ * 5. 旧版本重复点的标（spare）：只补自己那一单的缺口，最后还剩才往前顶。
  *
- * 「勾选结清」优先于往前顶：settles 指名的那几单整单排除，剩下的钱才进队列，
- * 否则同一笔钱会扣两次。
- *
- * @param ignoreRepayId 正在修改的那笔还款。它的金额和它结清的订单都当作不存在，
- * 否则改勾选时那几单根本不显示、金额也预填不对。
+ * 池子里的钱按**日子先后**排队发，每一期记下是哪几笔钱抵掉的（paidBy）。发的总数和顺序跟按总额顶完全一样，
+ * 所以各期「已还」不受影响，只是多知道了是谁、哪天还的。
  */
-export function creditBill(book: Transaction[], acc: Account, todayStr: string, ignoreRepayId?: string): CreditBill {
+function creditCore(book: Transaction[], acc: Account, ignoreRepayId?: string): CoreRow[] {
   // 进阶分析传进来的是 outerBook（抵消的已经换成另一边的负数），账单要原始流水：白条上的退款照旧当还款
   const txs = book.some((t) => rawFlow(t) !== t) ? book.map(rawFlow) : book
-  const dueDate = currentDueDate(todayStr, acc.repay_day)
   // 结清金额只算这个白条上的支出（同上）
   const amountOf = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t.amount]))
   const settled = settledIds(txs, ignoreRepayId, acc.id)
   const orders = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t]))
-  // 本期窗口的起点，只用来判 afterRepay：上一个还款日之后、本期到期日之前的还款才算数
-  const prevDue = dueDate === null || acc.repay_day === null ? null : dayInMonth(shiftMonth(monthOf(dueDate), -1), acc.repay_day)
 
   const flat: { tx: Transaction; due: Installment; selectable: boolean; settledBy: string | null }[] = []
   // 哪一单被哪笔还款结清了（同一单被两笔指名时认先记的那笔，和 settledIds 一样只认还进这个白条的转账）
@@ -851,7 +898,6 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
   }
   /** 「已经付过了」的标，等排好期再落到具体那一期上 */
   const marks: { t: Transaction; order: Transaction; seq: number | null; exact: boolean }[] = []
-  const repayDates: string[] = []
   // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
   // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
   const repayIds = new Set(txs.filter((t) => t.type === 'transfer' && t.to_account_id === acc.id).map((t) => t.id))
@@ -860,14 +906,18 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
     const r = repayDiffOf(t, acc, repayIds)
     if (r) diffOf.set(r, (diffOf.get(r) ?? 0) + t.amount)
   }
-  /** 没指明结清哪几单的还款，排队从最早一期往后顶 */
-  let pool = 0
+  /** 没指明给谁的钱，排队从最早一期往后顶 */
+  const pool: Chunk[] = []
+  /** 勾了分期的还款，排好期再按勾的那几期发 */
+  const partRepays: { t: Transaction; cents: number }[] = []
+  const chunk = (t: Transaction, cents: number): Chunk => ({ src: t.id, date: t.date, created: t.created_at, cents })
   for (const t of txs) {
     if (t.type === 'transfer' && t.to_account_id === acc.id) {
       if (t.id === ignoreRepayId) continue
       const allocated = (t.settles ?? []).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
-      pool += Math.max(0, t.amount + (diffOf.get(t.id) ?? 0) - allocated)
-      if (prevDue !== null && t.date > prevDue && t.date <= dueDate!) repayDates.push(t.date)
+      const cents = Math.max(0, t.amount + (diffOf.get(t.id) ?? 0) - allocated)
+      if (t.settle_parts?.length) partRepays.push({ t, cents })
+      else if (cents > 0) pool.push(chunk(t, cents))
       continue
     }
     // 白条上的退款（income）和往上校准（adjust 为正）也抵欠款：当作没指名的还款往前顶，
@@ -881,7 +931,7 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
       continue
     }
     if (t.account_id === acc.id && (t.type === 'income' || (t.type === 'adjust' && t.amount > 0))) {
-      pool += t.amount
+      pool.push(chunk(t, t.amount))
       continue
     }
     if (t.type !== 'expense' || t.account_id !== acc.id) continue
@@ -903,99 +953,146 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
       (a.tx.id < b.tx.id ? -1 : a.tx.id > b.tx.id ? 1 : 0),
   )
 
-  const rows: BillRow[] = []
-  const upcoming: BillRow[] = []
   // 把「已经付过了」的标落到具体那一期。写了第几期的（新记录）就是那一期；旧记录按备注认，
   // 那一期已经被前一条占了（v1.5.9 同一期点了好几次），重复的那几条不当标，只在这一单里补缺口（spare）
   const keyOf = (id: string, seq: number) => `${id}#${seq}`
-  const flatKeys = new Set(flat.map((f) => keyOf(f.tx.id, f.due.seq)))
-  const markOn = new Map<string, { cents: number; ids: string[] }>()
+  const indexOf = new Map(flat.map((f, i) => [keyOf(f.tx.id, f.due.seq), i]))
+  const markOn = new Map<string, { cents: number; ids: string[]; chunks: Chunk[] }>()
   /** 标的钱给满那一期还多出来的（旧版本重复点出来的）：只留在它自己那一单里，补这一单还没付满的期 */
-  const spare = new Map<string, { cents: number; ids: string[] }>()
+  const spare = new Map<string, { ids: string[]; chunks: Chunk[] }>()
   /** 旧记录在某一期上重复记的那几条（按它们备注里写的那一期） */
   const dupesOf = new Map<string, string[]>()
-  const addSpare = (orderId: string, cents: number, ids: string[]) => {
-    const o = spare.get(orderId) ?? { cents: 0, ids: [] }
-    o.cents += cents
+  const addSpare = (orderId: string, ids: string[], chunks: Chunk[]) => {
+    const o = spare.get(orderId) ?? { ids: [], chunks: [] }
     o.ids.push(...ids)
+    o.chunks.push(...chunks.filter((c) => c.cents > 0))
     spare.set(orderId, o)
   }
   marks.sort((a, b) => (a.t.created_at < b.t.created_at ? -1 : a.t.created_at > b.t.created_at ? 1 : a.t.id < b.t.id ? -1 : 1))
   for (const m of marks) {
-    const ofOrder = flat.filter((f) => f.tx.id === m.order.id)
+    const ofOrder = flat.some((f) => f.tx.id === m.order.id)
     const wanted = m.seq === null ? null : keyOf(m.order.id, m.seq)
     // 旧记录：备注里那一期没被占才算它的标；占了（重复点的）或认不出来，key 为空 → 下面进 spare
     const key = m.exact || (wanted && !markOn.has(wanted)) ? wanted : null
     if (!m.exact && wanted && key === null) dupesOf.set(wanted, [...(dupesOf.get(wanted) ?? []), m.t.id])
+    const c = chunk(m.t, Math.max(0, m.t.amount))
     // 被还款勾选整单结清了的单：标的钱当普通校准往前顶（那一单已经算还清，账照样对得上）
-    if (settled.has(m.order.id) || !ofOrder.length) {
-      pool += Math.max(0, m.t.amount)
+    if (settled.has(m.order.id) || !ofOrder) {
+      if (c.cents > 0) pool.push(c)
       continue
     }
     // 对不上任何一期（单被改成了别的期数、旧记录重复点的），钱留在这一单里补没付满的期
-    if (!key || !flatKeys.has(key)) {
-      addSpare(m.order.id, Math.max(0, m.t.amount), [m.t.id])
+    if (!key || !indexOf.has(key)) {
+      addSpare(m.order.id, [m.t.id], [c])
       continue
     }
-    const o = markOn.get(key) ?? { cents: 0, ids: [] }
+    const o = markOn.get(key) ?? { cents: 0, ids: [], chunks: [] }
     o.cents += m.t.amount
     o.ids.push(m.t.id)
+    o.chunks.push(c)
     markOn.set(key, o)
   }
   // 标的钱先给那一期，最多给满这一期；多出来的留在这一单里
-  for (const f of flat) {
+  const preOf: number[] = []
+  const paidBy: PaidSlice[][] = flat.map(() => [])
+  for (const [i, f] of flat.entries()) {
     const o = markOn.get(keyOf(f.tx.id, f.due.seq))
-    if (o && o.cents > f.due.amount) {
-      addSpare(f.tx.id, o.cents - f.due.amount, o.ids)
-      o.cents = f.due.amount
-    }
+    preOf[i] = 0
+    if (!o) continue
+    const q = o.chunks.filter((c) => c.cents > 0)
+    preOf[i] = draw(q, Math.min(Math.max(0, o.cents), f.due.amount), paidBy[i])
+    if (o.cents > f.due.amount) addSpare(f.tx.id, o.ids, q)
   }
+
+  pool.sort(chunkCmp)
 
   // 第一遍：每一期先拿自己的标，再按老规矩从池子里往前顶，最后这一单多出来的标补缺口（先让往前顶的照旧分，
   // 补缺口不会把原来分到这一期的还款挤出去）
   const paidOf: number[] = []
-  const marksOf: string[][] = []
-  /**
-   * 这一期显示「已经付过了 · 哪天」、能撤销的，只看打在它身上的标（最近那条）。被重复的旧记录补满的期不算：
-   * 那几条的钱可能同时补着好几期，挂上来的话撤销一期会连带别的期一起变回没还（2026-12-01 第二轮审查抓到的）
-   */
-  const byOf: (string | null)[] = []
   for (const [i, f] of flat.entries()) {
-    const mk = markOn.get(keyOf(f.tx.id, f.due.seq))
-    const pre = Math.max(0, mk?.cents ?? 0)
-    marksOf[i] = mk?.ids ?? []
-    byOf[i] = mk?.ids.at(-1) ?? null
     // 结清了的单整单算还清，不从池子里拿钱（结清优先于往前顶）
     if (f.settledBy) {
       paidOf[i] = f.due.amount
+      paidBy[i] = [{ src: f.settledBy, date: txs.find((t) => t.id === f.settledBy)?.date ?? f.tx.date, cents: f.due.amount }]
       continue
     }
-    const share = Math.min(pool, f.due.amount - pre)
-    pool -= share
-    let paid = pre + share
+    let paid = preOf[i]
+    paid += draw(pool, f.due.amount - paid, paidBy[i])
     const sp = spare.get(f.tx.id)
-    const fill = sp ? Math.min(sp.cents, f.due.amount - paid) : 0
-    if (sp && fill > 0) {
-      sp.cents -= fill
-      paid += fill
-    }
+    if (sp) paid += draw(sp.chunks, f.due.amount - paid, paidBy[i])
     paidOf[i] = paid
   }
   // 第二遍：这一单全付满了还剩的标（极少见），只好当没指名的还款往前顶，账才对得上
-  let rest = [...spare.values()].reduce((x, o) => x + o.cents, 0)
-  for (const [i, f] of flat.entries()) {
-    if (rest <= 0) break
-    if (f.settledBy || paidOf[i] >= f.due.amount) continue
-    const g = Math.min(rest, f.due.amount - paidOf[i])
-    paidOf[i] += g
-    rest -= g
+  const fill = (q: Chunk[]) => {
+    q.sort(chunkCmp)
+    for (const [i, f] of flat.entries()) {
+      if (!q.length) break
+      if (f.settledBy || paidOf[i] >= f.due.amount) continue
+      paidOf[i] += draw(q, f.due.amount - paidOf[i], paidBy[i])
+    }
   }
+  fill([...spare.values()].flatMap((o) => o.chunks).filter((c) => c.cents > 0))
+  // 勾了分期的还款（0016）：别的钱全部照老规矩分完以后，补满勾的那几期（按到期先后；同一期被两笔勾了，先记的先补）。
+  // 必须排在最后：先给勾的那几期的话，它们从池子（或旧标余钱）里少拿的钱会顺着往后顶到没勾的期上——「没勾的一分不动」就破了。
+  // 补完还剩的（多还了，或勾的那期已经被别的钱还满了）最后往前顶
+  const extra: Chunk[] = []
+  partRepays.sort((a, b) => chunkCmp(chunk(a.t, 0), chunk(b.t, 0)))
+  for (const { t, cents } of partRepays) {
+    const q = [chunk(t, cents)]
+    const idx = [...new Set(t.settle_parts)]
+      .map((k) => indexOf.get(k))
+      .filter((i): i is number => i !== undefined && !flat[i].settledBy)
+      .sort((a, b) => a - b)
+    for (const i of idx) paidOf[i] += draw(q, flat[i].due.amount - paidOf[i], paidBy[i])
+    if (q.length && q[0].cents > 0) extra.push(q[0])
+  }
+  fill(extra)
 
-  for (const [i, f0] of flat.entries()) {
-    const paid = paidOf[i]
-    const mk = marksOf[i]
-    // 这一期被「已经付过了」的标补满了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
-    const f = { ...f0, settledBy: f0.settledBy ?? (byOf[i] && paid >= f0.due.amount ? byOf[i] : null), marks: mk, dupes: dupesOf.get(keyOf(f0.tx.id, f0.due.seq)) ?? [] }
+  return flat.map((f0, i) => {
+    const mk = markOn.get(keyOf(f0.tx.id, f0.due.seq))
+    /**
+     * 这一期显示「已经付过了 · 哪天」、能撤销的，只看打在它身上的标（最近那条）。被重复的旧记录补满的期不算：
+     * 那几条的钱可能同时补着好几期，挂上来的话撤销一期会连带别的期一起变回没还（2026-12-01 第二轮审查抓到的）
+     */
+    const by = mk?.ids.at(-1) ?? null
+    return {
+      ...f0,
+      // 这一期被「已经付过了」的标补满了，也算是被那条记录结清的（划到「已经付过了」那一栏、能撤销）
+      settledBy: f0.settledBy ?? (by && paidOf[i] >= f0.due.amount ? by : null),
+      paid: paidOf[i],
+      paidBy: paidBy[i],
+      marks: mk?.ids ?? [],
+      dupes: dupesOf.get(keyOf(f0.tx.id, f0.due.seq)) ?? [],
+    }
+  })
+}
+
+/**
+ * 某个白条账户此刻的账单。面板按它来画：**一行 = 一期**，
+ * 分期订单每期各占一行，所以各行加起来正好等于「本期该还」。
+ *
+ * 还款**从最早一期往后顶**，不再按「转账发生在哪个月」对账。旧口径漏了三种情况，
+ * 都是 2026-09-08 实测出来的：提前还清之后每个月还继续要钱（而分期不能勾选结清，
+ * 消都消不掉）、拼多多跨月还款不算数、京东逾期那一期下个月直接从账单里消失。
+ *
+ * 「勾选结清」和勾了的分期（settle_parts）优先于往前顶，见 creditCore。
+ *
+ * @param ignoreRepayId 正在修改的那笔还款。它的金额和它结清的订单都当作不存在，
+ * 否则改勾选时那几单根本不显示、金额也预填不对。
+ */
+export function creditBill(book: Transaction[], acc: Account, todayStr: string, ignoreRepayId?: string): CreditBill {
+  const dueDate = currentDueDate(todayStr, acc.repay_day)
+  // 本期窗口的起点，只用来判 afterRepay：上一个还款日之后、本期到期日之前的还款才算数
+  const prevDue = dueDate === null || acc.repay_day === null ? null : dayInMonth(shiftMonth(monthOf(dueDate), -1), acc.repay_day)
+  const repayDates =
+    prevDue === null
+      ? []
+      : book.filter((t) => t.type === 'transfer' && t.to_account_id === acc.id && t.id !== ignoreRepayId && t.date > prevDue && t.date <= dueDate!).map((t) => t.date)
+
+  const rows: BillRow[] = []
+  const upcoming: BillRow[] = []
+  for (const f of creditCore(book, acc, ignoreRepayId)) {
+    const paid = f.paid
     const state: DueState =
       dueDate === null
         ? f.due.date <= todayStr

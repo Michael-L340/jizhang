@@ -25,6 +25,7 @@ import mig0012 from '../../supabase/migrations/0012_offset_transaction.sql?raw'
 import mig0013 from '../../supabase/migrations/0013_meter_notes.sql?raw'
 import mig0014 from '../../supabase/migrations/0014_prefs.sql?raw'
 import mig0015 from '../../supabase/migrations/0015_due_shift.sql?raw'
+import mig0016 from '../../supabase/migrations/0016_settle_parts.sql?raw'
 import migrateSql from '../../scripts/migrate-facade.sql?raw'
 import type { Account, Snapshot, Transaction } from '../types'
 import { migrateFacade } from './facade'
@@ -58,6 +59,7 @@ async function freshDb(): Promise<PGlite> {
   await db.exec(mig0013)
   await db.exec(mig0014)
   await db.exec(mig0015)
+  await db.exec(mig0016)
   return db
 }
 
@@ -83,7 +85,7 @@ async function exportBackup(db: PGlite): Promise<Snap> {
   return {
     accounts: await q(db, 'select id,name,kind,sort,is_archived,repay_day,facade_offset,defer_after_repay from accounts'),
     categories: await q(db, 'select id,kind,parent_id,name,icon,sort,is_archived,note from categories'),
-    transactions: (await q(db, 'select id,date::text as date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,created_at from transactions')).map((t) => ({
+    transactions: (await q(db, 'select id,date::text as date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,created_at from transactions')).map((t) => ({
       ...t,
       amount: centsFromDb(t.amount as string),
     })),
@@ -147,9 +149,9 @@ async function importRefs(db: PGlite, snap: Snap): Promise<void> {
 
 async function insertTx(db: PGlite, t: Row): Promise<void> {
   await db.query(
-    `insert into transactions (id,date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-     on conflict (id) do update set date=excluded.date,type=excluded.type,amount=excluded.amount,account_id=excluded.account_id,to_account_id=excluded.to_account_id,category_id=excluded.category_id,note=excluded.note,installments=excluded.installments,settles=excluded.settles,hidden=excluded.hidden,is_offset=excluded.is_offset,due_shift=excluded.due_shift`,
-    [t.id, t.date, t.type, centsToDb(t.amount as number), t.account_id, t.to_account_id, t.category_id, t.note, t.installments ?? null, t.settles ?? null, t.hidden ?? null, t.is_offset ?? null, t.due_shift ?? null, t.created_at],
+    `insert into transactions (id,date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+     on conflict (id) do update set date=excluded.date,type=excluded.type,amount=excluded.amount,account_id=excluded.account_id,to_account_id=excluded.to_account_id,category_id=excluded.category_id,note=excluded.note,installments=excluded.installments,settles=excluded.settles,hidden=excluded.hidden,is_offset=excluded.is_offset,due_shift=excluded.due_shift,settle_parts=excluded.settle_parts`,
+    [t.id, t.date, t.type, centsToDb(t.amount as number), t.account_id, t.to_account_id, t.category_id, t.note, t.installments ?? null, t.settles ?? null, t.hidden ?? null, t.is_offset ?? null, t.due_shift ?? null, t.settle_parts ?? null, t.created_at],
   )
 }
 
@@ -504,7 +506,7 @@ function legalBackup(): RawFile {
       t(11, { date: '2024-02-29', amount: 250, note: '闰年那一天' }),
       t(12, { account_id: A.gone, amount: 99, note: '记在归档账户上的历史流水' }),
       t(13, { account_id: A.jd, amount: 120000, installments: 3, due_shift: 1, note: '白条分 3 期（0004/0005），定了算下期（0015）' }),
-      t(14, { type: 'transfer', category_id: null, account_id: A.boc, to_account_id: A.jd, amount: 40000, note: '还白条' }),
+      t(14, { type: 'transfer', category_id: null, account_id: A.boc, to_account_id: A.jd, amount: 40000, settle_parts: [`${uid(113)}#2`, `${uid(113)}#3`], note: '还白条，勾了第 2、3 期（0016）' }),
       t(15, { type: 'adjust', category_id: null, account_id: A.jd, amount: 500, settles: [uid(114)], note: '还款差额：挂在那笔还款上的校准（settles 存还款 id）' }),
       t(16, { account_id: A.jd, amount: 2080, due_shift: 0, note: '定了算本期（0015）' }),
     ],

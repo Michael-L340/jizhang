@@ -327,8 +327,9 @@ export function Accounts() {
   /** 点最近的某笔还款：把它的金额和勾选装回面板，改完保存 */
   function editRepay(t: Transaction) {
     setEditingRepay(t)
-    // settles 存的是整单 id，而清单的键带期数。能被结清的只有「一次还清」的单，所以固定是 #1
-    setPicked(new Set((t.settles ?? []).map((id) => `${id}#1`)))
+    // settles 存的是整单 id，而清单的键带期数。能被结清的只有「一次还清」的单，所以固定是 #1；
+    // 分期勾的那几期存在 settle_parts 里，本来就是「哪一单#第几期」（0016 之前的还款没有，分期那几行就不勾）
+    setPicked(new Set([...(t.settles ?? []).map((id) => `${id}#1`), ...(t.settle_parts ?? [])]))
     setRepayInput(yuanStr(t.amount))
     // 当时记了差额校准的，就是「勾上的全部算还清」；没记的就是钱照旧往前顶。改的时候默认照原样
     const had = creditTarget2 ? diffsOf(t.id, creditTarget2).length > 0 : false
@@ -500,6 +501,16 @@ export function Accounts() {
   }
 
   /**
+   * 勾中的分期那几期，存成「哪一单#第几期」（0016，用户 2026-12-09：「勾哪期就记哪期」）。
+   * compute.creditCore 在别的钱分完以后，用这笔还款补满这几期；以前不存，钱从最早到期的那期往后顶，
+   * 提前还耳机第 3 期，钱却算给了衣服第 2 期。
+   */
+  function partsOfPicked(): string[] | null {
+    const keys = billRows.filter((r) => !r.selectable && picked.has(keyOf(r))).map(keyOf)
+    return keys.length ? keys : null
+  }
+
+  /**
    * 删掉正在改的这笔还款。结清关系挂在这条记录上，删了它，被它结清的订单
    * 自动回到账单里，不用另外去取消勾选。
    */
@@ -530,7 +541,7 @@ export function Accounts() {
     const credit = creditTarget2
     setBusy(true)
     if (editingRepay) {
-      const next: Transaction = { ...editingRepay, amount: repayCents, settles: settlesOfPicked() }
+      const next: Transaction = { ...editingRepay, amount: repayCents, settles: settlesOfPicked(), settle_parts: partsOfPicked() }
       const ok = await editTx(next)
       if (ok) {
         // 差额校准跟着改：要的话改第一条（没有就加一条），多的删掉；不要了就全删
@@ -562,6 +573,7 @@ export function Accounts() {
       note: '还款',
       installments: null,
       settles: settlesOfPicked(),
+      settle_parts: partsOfPicked(),
       hidden: null, is_offset: null,
       created_at: nowIso(),
     }
