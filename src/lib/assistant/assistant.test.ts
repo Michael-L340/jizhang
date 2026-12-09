@@ -287,7 +287,7 @@ describe('里外：外页面下发给 AI 的东西里没有里页面的东西', 
   })
   it('弹层只吃当前模式那本账；记上的流水不打「外面隐藏」', () => {
     const src = readFileSync(new URL('../../components/AssistantSheet.tsx', import.meta.url), 'utf8')
-    expect(src).toMatch(/const otxs = useMemo\(\(\) => outerBook\(txs, accounts, fadj, mode\), \[txs, accounts, fadj, mode\]\)/)
+    expect(src).toMatch(/const otxs = useMemo\(\(\) => outerBook\(txs, accounts, fadj, mode, byRepay\), \[txs, accounts, fadj, mode, byRepay\]\)/)
     expect(src).not.toMatch(/factsOf\(txs|oneoffSpends\(txs|lastAccountByParent\(txs/)
     expect(src).toMatch(/safeReply\(/)
     expect(readFileSync(new URL('./drafts.ts', import.meta.url), 'utf8')).toMatch(/hidden: null,/)

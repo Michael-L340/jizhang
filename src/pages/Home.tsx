@@ -6,7 +6,7 @@ import { CalendarCard } from '../components/CalendarCard'
 import { balances, byCategory, debtOf, positiveAgg, dueNow, monthSummary, splitAccounts } from '../lib/compute'
 import { fmtDateZh, fmtMonthZh, monthOf, today } from '../lib/date'
 import { outerBook } from '../lib/facade'
-import { useTabReset } from '../lib/hooks'
+import { useTabReset, useRepayOpts } from '../lib/hooks'
 import { fmtKwh, summarize } from '../lib/meter'
 import { numPref } from '../lib/prefs'
 import { fmtYuan } from '../lib/money'
@@ -30,7 +30,8 @@ export function Home() {
   const accounts = useActiveAccounts()
   // 当前模式那本账：里页面是原始流水，外页面是 outerBook（藏掉的不算、真实校准不算、外页面校准记录算）。
   // 这一页所有算钱的地方只准吃它（白条那几处除外，白条不参与里外，两本账里它的数一样）
-  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode), [txs, accounts, fadj, mode])
+  const byRepay = useRepayOpts()
+  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode, byRepay), [txs, accounts, fadj, mode, byRepay])
   const { assets, credits } = useMemo(() => splitAccounts(accounts), [accounts])
   // 首页没有任何会记住的状态，再点一次「首页」就是滚回顶部
   useTabReset()

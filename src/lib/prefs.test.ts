@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AVG_DAYS, WEEKDAY_WEEKS } from './meter'
-import { changedCount, NUM_PREFS, numPref, numSpec, parseNum, PRICE_PREF, pricePref, prefRow, presetLabel, valueLabel } from './prefs'
+import { BY_REPAY_PREF, byRepayOn, INTEREST_CAT_PREF, interestCatOf, changedCount, NUM_PREFS, numPref, numSpec, parseNum, PRICE_PREF, pricePref, prefRow, presetLabel, valueLabel } from './prefs'
 import type { Pref } from '../types'
 
 const AT = '2026-11-09T05:00:00.000Z'
@@ -9,10 +9,10 @@ const AVG = numSpec('power.avgDays')
 
 describe('参数登记表', () => {
   it('id 不重复、都是小写带横线的 uuid（登记过的 id 永远不改：改了云端那行就成了孤儿）', () => {
-    const ids = [...NUM_PREFS.map((s) => s.id), PRICE_PREF.id]
+    const ids = [...NUM_PREFS.map((s) => s.id), PRICE_PREF.id, BY_REPAY_PREF.id, INTEREST_CAT_PREF.id]
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-    const keys = [...NUM_PREFS.map((s) => s.key), PRICE_PREF.key]
+    const keys = [...NUM_PREFS.map((s) => s.key), PRICE_PREF.key, BY_REPAY_PREF.key, INTEREST_CAT_PREF.key]
     expect(new Set(keys).size).toBe(keys.length)
   })
 
@@ -76,5 +76,21 @@ describe('pricePref：电价', () => {
     expect(pricePref([row(PRICE_PREF.id, '')])).toBeNull()
     expect(pricePref([row(PRICE_PREF.id, '0.56')])).toBe(0.56)
     expect(pricePref([row(PRICE_PREF.id, 'abc')])).toBeNull()
+  })
+})
+
+describe('白条支出按还款日算（甲）', () => {
+  const row = (id: string, value: string) => ({ id, key: 'x', value, updated_at: '2026-12-09T00:00:00.000Z' })
+  it('默认关：没有那一行、或不是 1，都是关', () => {
+    expect(byRepayOn([])).toBe(false)
+    expect(byRepayOn([row(BY_REPAY_PREF.id, '')])).toBe(false)
+    expect(byRepayOn([row(BY_REPAY_PREF.id, '1')])).toBe(true)
+  })
+  it('利息分类只认还在的支出分类', () => {
+    const cats = [{ id: 'fee', kind: 'expense' }, { id: 'pay', kind: 'income' }]
+    expect(interestCatOf([row(INTEREST_CAT_PREF.id, 'fee')], cats)).toBe('fee')
+    expect(interestCatOf([row(INTEREST_CAT_PREF.id, 'pay')], cats)).toBeNull()
+    expect(interestCatOf([row(INTEREST_CAT_PREF.id, 'gone')], cats)).toBeNull()
+    expect(interestCatOf([], cats)).toBeNull()
   })
 })

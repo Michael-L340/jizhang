@@ -6,11 +6,12 @@ import { ChipGroup } from '../components/ChipGroup'
 import { AssistantRow } from '../components/AssistantButton'
 import { HelpTip } from '../components/HelpTip'
 import { Sheet } from '../components/Sheet'
+import { describeTx } from '../components/TxRow'
 import { balances, balanceShares, creditBill, currentDueDate, debtOf, dueNow, groupByDue, monthByAccount, previewRepay, repayDiffOf, splitAccounts } from '../lib/compute'
 import type { BillRow, CreditBill } from '../lib/compute'
 import { daysBetween, fmtDateZh, fmtIsoZh, monthOf, nowIso, today } from '../lib/date'
 import { facadeDelta, hiddenSummary, lastAdjustAt, latestFacadeAdjust, outerBook, outerList } from '../lib/facade'
-import { useCategoryMap, usePersistedState, useTabReset } from '../lib/hooks'
+import { useAccountMap, useCategoryMap, usePersistedState, useRepayOpts, useTabReset } from '../lib/hooks'
 import { newId } from '../lib/id'
 import { guessIcon } from '../lib/icons'
 import { calcDelta, fmtYuan, parseYuan } from '../lib/money'
@@ -35,6 +36,7 @@ export function Accounts() {
   const outboxCount = useStore((s) => s.outboxCount)
   const accounts = useActiveAccounts()
   const catMap = useCategoryMap()
+  const accMap = useAccountMap()
   const { assets, credits } = useMemo(() => splitAccounts(accounts), [accounts])
   // 当前模式那本账：里页面是原始流水（真实余额），外页面是 outerBook（藏掉的不算、真实校准不算、外页面校准记录算）。
   // 这一页所有算钱的地方只准吃它；白条那一套照旧吃原始 txs（白条不参与里外，两本账里它的数一样）
@@ -256,6 +258,12 @@ export function Accounts() {
    */
   const [lessMode, setLessMode] = useState<'free' | 'later'>('free')
   const [moreMode, setMoreMode] = useState<'fee' | 'ahead'>('fee')
+  /**
+   * 甲（白条支出按还款日算）开着时：差额算在哪一单（用户 2026-12-09「1 可以」）。null = 按比例算进勾的几单。
+   * 存在差额校准的 settles 第二项（lib/byRepay.ts 读它）；只影响统计里这几分钱算哪个分类，账单不受影响。
+   */
+  const [diffTo, setDiffTo] = useState<string | null>(null)
+  const byRepay = useRepayOpts()
 
   // 再点一次「账户」：收起白条、关掉弹层、滚回顶部。
   // repayFrom 不清——「我一般用中国银行还」是偏好，不是「这次在看什么」。
@@ -271,6 +279,12 @@ export function Accounts() {
   const repayDelta = pickedSum > 0 && repayCents !== null && repayCents > 0 ? repayCents - pickedSum : 0
   /** 勾上的全部算还清、差额记一条校准挂在这笔还款上（compute.repayDiffOf） */
   const coverAll = repayDelta < 0 ? lessMode === 'free' : repayDelta > 0 ? moreMode === 'fee' : false
+  /** 勾了的那几单（差额「算在哪一单」的候选），按勾选顺序、同一单只留一次 */
+  const pickedOrders = [...new Map(billRows.filter((r) => picked.has(keyOf(r))).map((r) => [r.tx.id, r.tx])).values()]
+  const diffToEff = diffTo && pickedOrders.some((o) => o.id === diffTo) ? diffTo : null
+  /** 要不要问「差额算在哪一单」：甲开着、勾上的全部算还清、勾了不止一单；多付而且设了利息分类的整笔进那个分类，不用问 */
+  const askDiffTo = Boolean(byRepay) && coverAll && pickedOrders.length > 1 && !(repayDelta > 0 && byRepay?.interestCat)
+  const diffSettles = (repayId: string) => (askDiffTo && diffToEff ? [repayId, diffToEff] : [repayId])
   /** 挂在某笔还款上的差额校准 */
   const diffsOf = (repayId: string, acc: Account) => txs.filter((t) => repayDiffOf(t, acc, new Set([repayId])) === repayId)
   const diffNote = (cents: number) => (cents > 0 ? '还款差额 · 优惠 / 抹零' : '还款差额 · 利息 / 手续费')
@@ -285,7 +299,7 @@ export function Accounts() {
       category_id: null,
       note: diffNote(cents),
       installments: null,
-      settles: [repayId],
+      settles: diffSettles(repayId),
       hidden: null, is_offset: null,
       created_at: nowIso(),
     }
@@ -322,6 +336,7 @@ export function Accounts() {
     setFromOpen(false)
     setLessMode('free')
     setMoreMode('fee')
+    setDiffTo(null)
   }
 
   /** 点最近的某笔还款：把它的金额和勾选装回面板，改完保存 */
@@ -335,6 +350,7 @@ export function Accounts() {
     const had = creditTarget2 ? diffsOf(t.id, creditTarget2).length > 0 : false
     setLessMode(had ? 'free' : 'later')
     setMoreMode(had ? 'fee' : 'ahead')
+    setDiffTo(creditTarget2 ? (diffsOf(t.id, creditTarget2)[0]?.settles?.[1] ?? null) : null)
   }
 
   /**
@@ -502,7 +518,7 @@ export function Accounts() {
 
   /**
    * 勾中的分期那几期，存成「哪一单#第几期」（0016，用户 2026-12-09：「勾哪期就记哪期」）。
-   * compute.creditCore 在别的钱分完以后，用这笔还款补满这几期；以前不存，钱从最早到期的那期往后顶，
+   * compute.creditPeriods 在别的钱分完以后，用这笔还款补满这几期；以前不存，钱从最早到期的那期往后顶，
    * 提前还耳机第 3 期，钱却算给了衣服第 2 期。
    */
   function partsOfPicked(): string[] | null {
@@ -547,7 +563,7 @@ export function Accounts() {
         // 差额校准跟着改：要的话改第一条（没有就加一条），多的删掉；不要了就全删
         const old = diffsOf(editingRepay.id, credit)
         if (coverAll) {
-          if (old[0]) await editTx({ ...old[0], amount: -repayDelta, note: diffNote(-repayDelta) })
+          if (old[0]) await editTx({ ...old[0], amount: -repayDelta, note: diffNote(-repayDelta), settles: diffSettles(editingRepay.id) })
           else await addTx(diffTx(credit, editingRepay.id, -repayDelta, editingRepay.date))
         }
         for (const d of coverAll ? old.slice(1) : old) await removeTx(d.id)
@@ -949,6 +965,21 @@ export function Accounts() {
                           </button>
                         ))}
                   </span>
+                  {askDiffTo ? (
+                    <div className="mb-1.5">
+                      <div className="text-[11px] text-muted mb-1">计入哪一单（统计用）</div>
+                      <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                        {[null, ...pickedOrders].map((o) => {
+                          const on = (o?.id ?? null) === diffToEff
+                          return (
+                            <button key={o?.id ?? 'all'} type="button" className={`shrink-0 px-2.5 py-1 rounded-full text-[12px] max-w-[9rem] truncate ${on ? 'bg-ink text-white' : 'bg-card text-muted'}`} onClick={() => setDiffTo(o?.id ?? null)}>
+                              {o ? (o.note || describeTx(o, accMap, catMap).title) : '按比例'}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
                   {!coverAll && repayDelta < 0 ? <div className="text-[11px] text-muted">剩余{fmtYuan(-repayDelta, { symbol: true })}待还</div> : null}
                   {aheadExtra > 0 ? <div className="text-[11px] text-muted">超出{fmtYuan(aheadExtra, { symbol: true })}计入余额</div> : null}
                 </div>

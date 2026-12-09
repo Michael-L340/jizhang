@@ -18,6 +18,10 @@ interface Props {
   taken?: number
   /** 点「抵 11/26 兰州拉面」跳到那一笔 */
   onOrigin?: () => void
+  /** 甲（白条支出按还款日算）的小标签：下单那笔「已按还款日计 ¥X」、还款那笔「计入 衣服 ¥X」 */
+  repayTag?: string
+  /** 点那个小标签（还款那笔：跳到下单那天） */
+  onRepayTag?: () => void
 }
 
 export function describeTx(tx: Transaction, accounts: Map<string, Account>, categories: Map<string, Category>) {
@@ -59,7 +63,7 @@ export function amountText(tx: Transaction): string {
   return fmtYuan(tx.amount)
 }
 
-export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin }: Props) {
+export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin, repayTag, onRepayTag }: Props) {
   const d = describeTx(tx, accounts, categories)
   const muted = tx.type === 'adjust' && tx.amount === 0
   return (
@@ -81,6 +85,23 @@ export function TxRow({ tx, accounts, categories, onClick, showDate, origin, tak
             <span className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1">{tx.type === 'income' ? '抵支出' : '抵收入'}</span>
           ) : null}
           {taken ? <span className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1">{tx.type === 'expense' ? '已退' : '已扣'} {fmtYuan(taken)}</span> : null}
+          {repayTag ? (
+            <span
+              role={onRepayTag ? 'link' : undefined}
+              className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1"
+              onClick={
+                onRepayTag
+                  ? (e) => {
+                      e.stopPropagation()
+                      onRepayTag()
+                    }
+                  : undefined
+              }
+            >
+              {repayTag}
+              {onRepayTag ? ' ›' : ''}
+            </span>
+          ) : null}
         </span>
         <span className="block truncate text-xs text-muted">
           {origin ? (

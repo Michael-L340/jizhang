@@ -5,7 +5,7 @@ import { AssistantButton } from '../components/AssistantButton'
 import { ChipGroup } from '../components/ChipGroup'
 import { MonthPicker } from '../components/MonthPicker'
 import { Sheet } from '../components/Sheet'
-import { TxRow } from '../components/TxRow'
+import { describeTx, TxRow } from '../components/TxRow'
 import { TxSwipe } from '../components/TxSwipe'
 import { groupByDay, inMonth, monthTotals, splitAccounts } from '../lib/compute'
 import type { Category } from '../types'
@@ -14,8 +14,10 @@ import { fmtDateRel, fmtDateZh, fmtMonthZh, today } from '../lib/date'
 import { ALL_MONTHS, daysToShow, monthSections, PAGE_DAYS, ymFromQuery } from '../lib/ledger'
 import { offsetLinks } from '../lib/offsetLink'
 import { ledgerPosition } from '../lib/ledgerPosition'
-import { useAccountMap, useCategoryMap, useRecentState, useTabReset } from '../lib/hooks'
+import { useAccountMap, useCategoryMap, useRecentState, useTabReset, useRepayOpts } from '../lib/hooks'
 import { outerBook, outerList } from '../lib/facade'
+import { repayCover } from '../lib/byRepay'
+import type { Transaction } from '../types'
 import { CHILD_NONE, CREDIT_ALL, describeFilter, effectiveFilter, filterFromQuery, isFiltered, matchesFilter, NO_FILTER, type LedgerFilter } from '../lib/filter'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
 import { useActiveAccounts, useStore } from '../lib/store'
@@ -34,7 +36,8 @@ export function Ledger() {
   const accounts = useActiveAccounts()
   const mode = useStore((s) => s.mode)
   const fadj = useStore((s) => s.facade_adjusts)
-  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode), [txs, accounts, fadj, mode])
+  const byRepay = useRepayOpts()
+  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode, byRepay), [txs, accounts, fadj, mode, byRepay])
   // 外页面的列表不带任何校准行（真实的、外页面的都不带，用户 2026-09-27 定）。列表、搜索、每日小计全走它，
   // 少了这一条任何一处都能把里页面的校准漏出去。
   const vtxs = useMemo(() => outerList(txs, accounts, mode), [txs, accounts, mode])
@@ -180,7 +183,32 @@ export function Ledger() {
   const list = useMemo(() => (searching || all ? pool : pool.filter((t) => inMonth(t, ym))), [pool, searching, all, ym])
 
   const totalsByMonth = useMemo(() => monthTotals(otxs), [otxs])
-  const groups = useMemo(() => groupByDay(list, { pool }), [list, pool])
+  // 甲（白条支出按还款日算）开着时：每日小计、月份合计按拆开的几片算（流水页「做法1」，和统计、日历对得上），
+  // 每一行照旧在原来那天、原来的金额，下单那笔和还款那笔各带一个小标签
+  const splitMap = useMemo(() => {
+    if (!byRepay) return null
+    const m = new Map<string, Transaction[]>()
+    for (const t of otxs) if (t.split) m.set(t.split.id, [...(m.get(t.split.id) ?? []), t])
+    return m.size ? m : null
+  }, [otxs, byRepay])
+  const repayTags = useMemo(() => {
+    const tags = new Map<string, { text: string; goto?: string }>()
+    if (!byRepay || !splitMap) return tags
+    for (const [id, pieces] of splitMap) {
+      const o = pieces[0].split!
+      if (o.type !== 'expense' || o.is_offset) continue
+      const moved = pieces.reduce((x, p) => x + (p.date !== o.date ? p.amount : 0), 0)
+      if (moved) tags.set(id, { text: `已按还款日计 ¥${fmtYuan(moved)}` })
+    }
+    for (const [src, arr] of repayCover(otxs, accounts)) {
+      const sum = arr.reduce((x, a) => x + a.cents, 0)
+      const first = arr[0].order
+      const name = first.note || describeTx(first, accMap, catMap).title
+      tags.set(src, { text: `计入 ${name}${arr.length > 1 ? `等${arr.length}单` : ''} ¥${fmtYuan(sum)}`, goto: first.date })
+    }
+    return tags
+  }, [otxs, byRepay, splitMap, accounts, accMap, catMap])
+  const groups = useMemo(() => groupByDay(list, { pool, split: splitMap }), [list, pool, splitMap])
   // 抵消抵的是哪一笔、哪一笔被抵了多少：按这本账整本算（不按筛选后的 list），筛掉了那一笔标签照样在
   const links = useMemo(() => offsetLinks(vtxs), [vtxs])
   // 全部模式（搜索也是跨月的）按月分节，每节开头一条月份标题；只看一个月时就一节、不要标题（顶上已经写着了）
@@ -437,6 +465,8 @@ export function Ledger() {
                       const o = links.originOf.get(t.id)
                       if (o) gotoDay(o.date)
                     }}
+                    repayTag={repayTags.get(t.id)?.text}
+                    onRepayTag={repayTags.get(t.id)?.goto ? () => gotoDay(repayTags.get(t.id)!.goto!) : undefined}
                   />
                 </TxSwipe>
               ))}

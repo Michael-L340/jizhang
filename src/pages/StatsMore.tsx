@@ -14,7 +14,7 @@ import { Sheet } from '../components/Sheet'
 import { firstFlowDate, monthTotals } from '../lib/compute'
 import { fmtDateZh, monthOf, today } from '../lib/date'
 import { outerBook } from '../lib/facade'
-import { usePersistedState, useRecentState } from '../lib/hooks'
+import { usePersistedState, useRecentState, useRepayOpts } from '../lib/hooks'
 import { defaultLayout, LAYOUT_STORAGE_KEY, moveShown, normalizeLayout, panelGroups, shownKeys, switchKey, type MoreKey, type MoreLayout } from '../lib/more/layout'
 import { buildSafely, MORE_CHARTS, pointMode, rangeHint } from '../lib/more/registry'
 import type { MoreChart, MoreInput, MoreTile } from '../lib/more/types'
@@ -41,7 +41,8 @@ export function StatsMore() {
   // 活跃账户（含白条）：白条那张图要认得白条；outerBook 也要靠账户种类认白条
   const accounts = useActiveAccounts()
   // 当前模式那本账。这一页每张图只吃它，原始 txs 除了这一行哪儿都不许碰（facade.test.ts 守着）
-  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode), [txs, accounts, fadj, mode])
+  const byRepay = useRepayOpts()
+  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode, byRepay), [txs, accounts, fadj, mode, byRepay])
   const nav = useNavigate()
   const loc = useLocation()
 

@@ -134,7 +134,7 @@ describe('「外面隐藏」：外页面当这一笔不存在', () => {
     for (const p of ['../pages/Home.tsx', '../pages/Stats.tsx', '../pages/Ledger.tsx', '../pages/Accounts.tsx', '../pages/StatsMore.tsx']) {
       const src = read(p)
       expect(src, `${p} 里有算钱的函数直接吃了原始 txs`).not.toMatch(money)
-      expect(src, `${p} 必须建 otxs = outerBook(txs, 全部账户, fadj, mode)`).toMatch(/const otxs = useMemo\(\(\) => outerBook\(txs, (accounts|allAccounts), fadj, mode\)/)
+      expect(src, `${p} 必须建 otxs = outerBook(txs, 全部账户, fadj, mode)`).toMatch(/const otxs = useMemo\(\(\) => outerBook\(txs, (accounts|allAccounts), fadj, mode(, byRepay)?\)/)
       expect(src, `${p} 不许再用老模型的函数`).not.toMatch(/applyFacade|shiftSeries|adjustTotals|facadeShift|offsetOf|isDecorated|facade_offset/)
     }
     expect(read('../pages/Home.tsx')).not.toMatch(/for \(const t of txs\)/) // 今日收支那个循环
@@ -154,7 +154,7 @@ describe('「外面隐藏」：外页面当这一笔不存在', () => {
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
     const rest = code
       .replace('const txs = useStore((s) => s.transactions)', '')
-      .replace('outerBook(txs, accounts, fadj, mode), [txs, accounts, fadj, mode]', '')
+      .replace('outerBook(txs, accounts, fadj, mode, byRepay), [txs, accounts, fadj, mode, byRepay]', '')
       .replace('({ txs: otxs,', '')
     expect(rest.match(/.{0,30}\btxs\b.{0,30}/g) ?? [], '原始 txs 漏到别处去了').toEqual([])
     expect(src).not.toMatch(/\.hidden\b/)

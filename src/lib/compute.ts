@@ -479,7 +479,7 @@ export function lastCheck(txs: Transaction[], accountId: string): string | null 
  */
 export function groupByDay(
   txs: Transaction[],
-  opts: { pool?: readonly Transaction[] } = {},
+  opts: { pool?: readonly Transaction[]; split?: ReadonlyMap<string, readonly Transaction[]> | null } = {},
 ): { date: string; items: Transaction[]; expense: number; income: number }[] {
   const map = new Map<string, Transaction[]>()
   for (const t of txs) {
@@ -491,6 +491,17 @@ export function groupByDay(
   const byId = new Map(pool.map((t) => [t.id, t]))
   const sums = new Map<string, { expense: number; income: number }>()
   for (const raw of pool) {
+    // 甲（白条支出按还款日算）：这笔被拆成了按还款日的几片（或还款差额换成了支出），小计按那几片算（流水页「做法1」）
+    const pieces = opts.split?.get(raw.id)
+    if (pieces) {
+      for (const p of pieces) {
+        if (p.type !== 'expense' && p.type !== 'income') continue
+        const s = sums.get(p.date) ?? { expense: 0, income: 0 }
+        s[p.type] += p.amount
+        sums.set(p.date, s)
+      }
+      continue
+    }
     const t = netFlow(raw)
     if (t.type !== 'expense' && t.type !== 'income') continue
     const day = t === raw ? raw.date : (offsetOriginOf(raw, byId)?.date ?? raw.date)
@@ -794,7 +805,7 @@ export interface BillRow {
    * 它们的钱只在这一单里补别的期的缺口。撤销这一期时一起删掉（不然删了前一条，后一条又顶上来）
    */
   dupes: string[]
-  /** 这一期是被哪几笔钱、哪天抵掉的（按日子先后），加起来 = paid。见 creditCore */
+  /** 这一期是被哪几笔钱、哪天抵掉的（按日子先后），加起来 = paid。见 creditPeriods */
   paidBy: PaidSlice[]
 }
 
@@ -828,8 +839,21 @@ export interface PaidSlice {
   cents: number
 }
 
-/** creditCore 吐出来的一期：排好期、算好已还，还没按「今天」分本期 / 往后 */
-interface CoreRow {
+/** 甲拆过的账本换回原始记录：每一片换成它指回的那条，同一条只留第一次出现的位置 */
+function uniqueOriginals(book: Transaction[]): Transaction[] {
+  const seen = new Set<string>()
+  const out: Transaction[] = []
+  for (const t of book) {
+    const o = t.split ?? t
+    if (seen.has(o.id)) continue
+    seen.add(o.id)
+    out.push(o)
+  }
+  return out
+}
+
+/** creditPeriods 吐出来的一期：排好期、算好已还，还没按「今天」分本期 / 往后 */
+export interface CoreRow {
   tx: Transaction
   due: Installment
   selectable: boolean
@@ -881,9 +905,11 @@ function draw(q: Chunk[], want: number, out: PaidSlice[]): number {
  * 池子里的钱按**日子先后**排队发，每一期记下是哪几笔钱抵掉的（paidBy）。发的总数和顺序跟按总额顶完全一样，
  * 所以各期「已还」不受影响，只是多知道了是谁、哪天还的。
  */
-function creditCore(book: Transaction[], acc: Account, ignoreRepayId?: string): CoreRow[] {
+export function creditPeriods(book: Transaction[], acc: Account, ignoreRepayId?: string): CoreRow[] {
   // 进阶分析传进来的是 outerBook（抵消的已经换成另一边的负数），账单要原始流水：白条上的退款照旧当还款
-  const txs = book.some((t) => rawFlow(t) !== t) ? book.map(rawFlow) : book
+  // 开了甲（白条支出按还款日算）的账本里，白条支出被拆成了几片、还款差额换成了支出：换回原来那条，同一条只留一份
+  const orig = book.some((t) => t.split) ? uniqueOriginals(book) : book
+  const txs = orig.some((t) => rawFlow(t) !== t) ? orig.map(rawFlow) : orig
   // 结清金额只算这个白条上的支出（同上）
   const amountOf = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t.amount]))
   const settled = settledIds(txs, ignoreRepayId, acc.id)
@@ -1075,7 +1101,7 @@ function creditCore(book: Transaction[], acc: Account, ignoreRepayId?: string): 
  * 都是 2026-09-08 实测出来的：提前还清之后每个月还继续要钱（而分期不能勾选结清，
  * 消都消不掉）、拼多多跨月还款不算数、京东逾期那一期下个月直接从账单里消失。
  *
- * 「勾选结清」和勾了的分期（settle_parts）优先于往前顶，见 creditCore。
+ * 「勾选结清」和勾了的分期（settle_parts）怎么分钱，见 creditPeriods。
  *
  * @param ignoreRepayId 正在修改的那笔还款。它的金额和它结清的订单都当作不存在，
  * 否则改勾选时那几单根本不显示、金额也预填不对。
@@ -1091,7 +1117,7 @@ export function creditBill(book: Transaction[], acc: Account, todayStr: string, 
 
   const rows: BillRow[] = []
   const upcoming: BillRow[] = []
-  for (const f of creditCore(book, acc, ignoreRepayId)) {
+  for (const f of creditPeriods(book, acc, ignoreRepayId)) {
     const paid = f.paid
     const state: DueState =
       dueDate === null

@@ -3,10 +3,11 @@ import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { AssistantButton } from '../components/AssistantButton'
 import { HelpTip } from '../components/HelpTip'
+import { Switch } from '../components/Switch'
 import { nowIso } from '../lib/date'
 import { numHint, numRowView, numToSave, PRICE_HINT, priceHint, priceText, priceToSave } from '../lib/paramsView'
 import { effectivePrice } from '../lib/powerPrice'
-import { changedCount, NUM_PREFS, numPref, PRICE_PREF, prefRow, valueLabel, type NumPrefSpec } from '../lib/prefs'
+import { BY_REPAY_PREF, byRepayOn, changedCount, INTEREST_CAT_PREF, interestCatOf, NUM_PREFS, numPref, PRICE_PREF, prefRow, valueLabel, type NumPrefSpec } from '../lib/prefs'
 import { useStore } from '../lib/store'
 
 /**
@@ -60,6 +61,8 @@ export function Params() {
           <PriceRow price={effectivePrice(prefs)} onSave={(v) => savePref(prefRow(PRICE_PREF.id, PRICE_PREF.key, v, nowIso()))} />
         </div>
       </div>
+
+      <CreditGroup />
 
       <button type="button" disabled={!changed || resetting} className="block mx-auto mt-4 px-3 py-1.5 text-[13px] text-muted disabled:opacity-40" onClick={() => void reset()}>
         恢复默认
@@ -202,6 +205,74 @@ function PriceRow({ price, onSave }: { price: number | null; onSave: (v: string)
           <span className="text-muted">元/度</span>
         </label>
         <span className={`text-[11px] ${hint.bad ? 'text-expense' : 'text-muted'}`}>{hint.text}</span>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 白条：甲「白条支出按还款日算」（2026-12-09，lib/byRepay.ts）+ 开着时多付的利息 / 手续费算到哪个分类。
+ * 不归「恢复默认」管（那个只管用电那几个数，和电价一样）。
+ */
+function CreditGroup() {
+  const prefs = useStore((s) => s.prefs)
+  const categories = useStore((s) => s.categories)
+  const savePref = useStore((s) => s.savePref)
+  const [busy, setBusy] = useState(false)
+  const on = byRepayOn(prefs)
+  const fee = interestCatOf(prefs, categories)
+  const byId = new Map(categories.map((c) => [c.id, c]))
+  // 二级排在一级后面，写成「一级 · 二级」；归档的不列
+  const options = categories
+    .filter((c) => c.kind === 'expense' && !c.is_archived && (!c.parent_id || !byId.get(c.parent_id)?.is_archived))
+    .map((c) => {
+      const p = c.parent_id ? byId.get(c.parent_id) : undefined
+      return { id: c.id, label: p ? `${p.name} · ${c.name}` : c.name, sort: [p?.sort ?? c.sort, p ? c.sort : -1] as const }
+    })
+    .sort((a, b) => a.sort[0] - b.sort[0] || a.sort[1] - b.sort[1])
+  async function save(id: string, key: typeof BY_REPAY_PREF.key | typeof INTEREST_CAT_PREF.key, v: string) {
+    setBusy(true)
+    try {
+      await savePref(prefRow(id, key, v, nowIso()))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mb-3">
+      <div className="flex items-center gap-1.5 text-[11px] text-muted px-1 mb-1.5 tracking-wide">
+        白条
+        <HelpTip title="白条支出按还款日算">
+          <p>开启后，白条上的支出按还款日计入统计：哪笔还款还掉了它，就算在那天；未还的部分留在下单日。</p>
+          <p>例：9/10分3期买了3000，10/10还了1000，则9月计2000、10月计1000。</p>
+          <p>只影响统计、首页、日历和流水每日合计；账户余额、白条账单、原始记录都不变。</p>
+          <p>还款金额与勾选不符时：少付的「不用还了」从支出里扣掉，多付的「利息 / 手续费」计入支出。</p>
+        </HelpTip>
+      </div>
+      <div className="card px-4">
+        <div className="py-3.5 flex items-center justify-between gap-3 border-b border-line last:border-0">
+          <span className="text-[15px]">白条支出按还款日算</span>
+          <Switch on={on} disabled={busy} label="白条支出按还款日算" onChange={(v) => void save(BY_REPAY_PREF.id, BY_REPAY_PREF.key, v ? '1' : '')} />
+        </div>
+        {on ? (
+          <div className="py-3.5 flex items-center justify-between gap-3">
+            <span className="text-[15px] shrink-0">利息 / 手续费计入</span>
+            <select
+              aria-label="利息 / 手续费计入"
+              disabled={busy}
+              className="min-w-0 max-w-[60%] bg-bg rounded-lg px-2.5 py-1.5 text-sm text-right"
+              value={fee ?? ''}
+              onChange={(e) => void save(INTEREST_CAT_PREF.id, INTEREST_CAT_PREF.key, e.target.value)}
+            >
+              <option value="">按比例计入各单</option>
+              {options.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
       </div>
     </div>
   )

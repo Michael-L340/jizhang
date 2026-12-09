@@ -99,6 +99,12 @@ export interface Transaction {
    * rawFlow 换回原始流水时用它还原。api / 备份 / 缓存都按列名取字段，不会把它写出去。
    */
   booked?: { date: string; category_id: string | null }
+  /**
+   * 内部用，**不存库**：甲「白条支出按还款日算」（lib/byRepay.ts）把一笔白条支出拆成按还款日的几片、
+   * 把还款差额那条校准换成支出时，每一片在这里指回原来那条记录。creditBill 认它换回原始流水；
+   * 「不看大额单笔」按原来那笔的金额比。
+   */
+  split?: Transaction
 }
 
 /**

@@ -37,13 +37,17 @@ export function dropBig(txs: Transaction[], kind: 'expense' | 'income', cents: n
   if (cents <= 0 || kind !== 'expense') return { txs, count: 0, sum: 0 }
   let count = 0
   let sum = 0
-  const big = (t: Transaction) => t.type === kind && Math.abs(t.amount) >= cents
+  // 甲（白条支出按还款日算）拆开的几片按原来那笔比：分 3 期的 3000 拆成三个 1000，照样是一笔大额，三片一起拿掉、只数一笔
+  const orig = (t: Transaction) => (t.split?.type === 'expense' ? t.split : t)
+  const big = (t: Transaction) => t.type === kind && Math.abs(orig(t).amount) >= cents
   // 指定了抵哪一笔的抵消，那一笔拿掉了它也跟着拿掉：退了 200 的那笔 800 拿掉了，-200 还留着的话那一类被扣成负数（2026-12-01 审出来的）
-  const bigIds = new Set(txs.filter(big).map((t) => t.id))
+  const bigIds = new Set(txs.filter(big).map((t) => orig(t).id))
+  const counted = new Set<string>()
   const kept = txs.filter((t) => {
     const link = offsetLinkOf(t)
     if (!big(t) && !(link !== null && bigIds.has(link))) return true
-    count++
+    if (!counted.has(orig(t).id)) count++
+    counted.add(orig(t).id)
     sum += t.amount
     return false
   })

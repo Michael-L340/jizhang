@@ -17,7 +17,7 @@ import { guessIcon } from '../lib/icons'
 import { newId } from '../lib/id'
 import { fmtDuration, fmtKwh, fmtReading, fromBjInput, parseReading, preview, previewDoubt, toBjInput } from '../lib/meter'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
-import { useKeyboardViewport } from '../lib/hooks'
+import { useKeyboardViewport, useRepayOpts } from '../lib/hooks'
 import { AssistantError, useActiveAccounts, useStore } from '../lib/store'
 import type { Account, Category, MeterReading, Transaction } from '../types'
 
@@ -36,7 +36,8 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
   const mode = useStore((s) => s.mode)
   const accounts = useActiveAccounts()
   const allAccounts = useStore((s) => s.accounts)
-  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode), [txs, accounts, fadj, mode])
+  const byRepay = useRepayOpts()
+  const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode, byRepay), [txs, accounts, fadj, mode, byRepay])
   const bubbles = useAssistant((s) => s.bubbles)
   const drafts = useAssistant((s) => s.drafts)
   const meters = useAssistant((s) => s.meters)

@@ -12,7 +12,7 @@ import { parsePrice } from './meter'
 import type { Pref } from '../types'
 
 export type NumPrefKey = 'power.avgDays' | 'power.hourDays' | 'power.weekdayWeeks' | 'power.usageDays' | 'power.usageSegs'
-export type PrefKey = NumPrefKey | 'power.price'
+export type PrefKey = NumPrefKey | 'power.price' | 'credit.byRepay' | 'credit.interestCat'
 
 export interface NumPrefSpec {
   key: NumPrefKey
@@ -117,6 +117,24 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
 
 /** 电价（元/度）。value '' = 没填；云端一行都没有 = 还没决定（store 拿这台手机上原来存的电价补上，见 store.ts 的 adoptLocalPrice） */
 export const PRICE_PREF = { key: 'power.price', id: '70726566-0000-4000-8000-000000000006' } as const
+
+/**
+ * 甲：白条支出按还款日算（2026-12-09，lib/byRepay.ts）。value '1' = 开；没有这一行、或别的值 = 关。
+ * 默认关：上线那一刻谁的统计都不变（和别的参数同一条规矩），用户自己在参数页打开。
+ */
+export const BY_REPAY_PREF = { key: 'credit.byRepay', id: '70726566-0000-4000-8000-000000000007' } as const
+/** 开了甲以后，多付的利息 / 手续费整笔算到哪个支出分类（分类 id）；'' / 没有 / 分类不在了 = 按比例算进那几单 */
+export const INTEREST_CAT_PREF = { key: 'credit.interestCat', id: '70726566-0000-4000-8000-000000000008' } as const
+
+export function byRepayOn(prefs: readonly Pref[]): boolean {
+  return rowOf(prefs, BY_REPAY_PREF.id)?.value === '1'
+}
+
+/** 现在生效的「利息 / 手续费」分类：只认还在的支出分类 */
+export function interestCatOf(prefs: readonly Pref[], categories: readonly { id: string; kind: string }[]): string | null {
+  const v = rowOf(prefs, INTEREST_CAT_PREF.id)?.value ?? ''
+  return v && categories.some((c) => c.id === v && c.kind === 'expense') ? v : null
+}
 
 export function numSpec(key: NumPrefKey): NumPrefSpec {
   const s = NUM_PREFS.find((p) => p.key === key)

@@ -33,7 +33,7 @@ import { outerBook } from '../lib/facade'
 import { rangeBounds, rangeDays } from '../lib/range'
 import { CHILD_NONE } from '../lib/filter'
 import { categoryColor, CHART, drillColors } from '../lib/palette'
-import { usePersistedState, useRecentState, useTabReset } from '../lib/hooks'
+import { usePersistedState, useRecentState, useTabReset, useRepayOpts } from '../lib/hooks'
 import { useActiveAccounts, useStore } from '../lib/store'
 import { esc } from '../lib/more/html'
 
@@ -78,7 +78,8 @@ export function Stats() {
   const accounts = useMemo(() => splitAccounts(allAccounts).assets, [allAccounts])
   // 当前模式那本账：里页面是原始流水，外页面是 outerBook。这一页所有算钱的地方只准吃它。
   // 传全部账户不传 assets：outerBook 要靠账户种类认白条（白条的真实校准照旧算）
-  const otxs = useMemo(() => outerBook(txs, allAccounts, fadj, mode), [txs, allAccounts, fadj, mode])
+  const byRepay = useRepayOpts()
+  const otxs = useMemo(() => outerBook(txs, allAccounts, fadj, mode, byRepay), [txs, allAccounts, fadj, mode, byRepay])
   const nav = useNavigate()
   // 月份和下钻是「这次在看什么」：切去流水核一笔再回来还在，隔几个小时再开就回本月
   const [ym, setYm] = useRecentState('jz_stats_ym', () => monthOf(today()))

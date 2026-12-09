@@ -3,6 +3,8 @@ import { useLocation } from 'react-router-dom'
 import type { Account, Category } from '../types'
 import { useStore } from './store'
 import { packRecent, RECENT_MS, unpackRecent } from './recent'
+import { byRepayOn, interestCatOf } from './prefs'
+import type { RepayOpts } from './byRepay'
 
 export function useAccountMap(): Map<string, Account> {
   const accounts = useStore((s) => s.accounts)
@@ -162,4 +164,16 @@ export function useKeyboardViewport(active: boolean): { top: number; height: num
     }
   }, [active])
   return box
+}
+
+/**
+ * 甲「白条支出按还款日算」开着就给 outerBook 的第五个参数，关着是 null（设置 → 参数，lib/byRepay.ts）。
+ * 统计、首页、流水、进阶分析、助手都用它，几处的数才对得上。
+ */
+export function useRepayOpts(): RepayOpts | null {
+  const prefs = useStore((s) => s.prefs)
+  const categories = useStore((s) => s.categories)
+  const on = byRepayOn(prefs)
+  const interestCat = interestCatOf(prefs, categories)
+  return useMemo(() => (on ? { interestCat } : null), [on, interestCat])
 }
