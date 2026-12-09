@@ -227,7 +227,7 @@ export function Ledger() {
   // 全部模式（搜索也是跨月的）按月分节，每节开头一条月份标题；只看一个月时就一节、不要标题（顶上已经写着了）
   const sectioned = all || searching
   const shown = sectioned ? daysToShow(groups, limit, target) : groups.length
-  const sections = useMemo(() => (sectioned ? monthSections(groups.slice(0, shown)) : [{ ym, expense: 0, income: 0, days: groups }]), [sectioned, groups, shown, ym])
+  const sections = useMemo(() => (sectioned ? monthSections(groups.slice(0, shown), groups) : [{ ym, expense: 0, income: 0, days: groups }]), [sectioned, groups, shown, ym])
   const hasMore = shown < groups.length
 
   // 先画出离开时已加载的日期，再恢复位置；保存和直接返回都走同一条历史记录。

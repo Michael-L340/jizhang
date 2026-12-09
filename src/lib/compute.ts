@@ -1234,16 +1234,24 @@ export function dueNow(txs: Transaction[], credits: Account[], todayStr: string)
  * 分配规则和 creditBill 里的一模一样：从最早一期往后顶，跳过已经还完的。
  * 返回的最后一项若是 `null` 期，表示这笔钱比欠款还多，多出来的部分列在 extra。
  */
-export function previewRepay(bill: CreditBill, cents: number): { hits: { due: Installment; amount: number }[]; extra: number } {
-  const hits: { due: Installment; amount: number }[] = []
+export function previewRepay(bill: CreditBill, cents: number): { hits: { due: Installment; amount: number; tx: Transaction }[]; extra: number } {
+  const hits: { due: Installment; amount: number; tx: Transaction }[] = []
   let left = Math.max(0, cents)
-  for (const r of [...bill.rows, ...bill.upcoming]) {
+  // 和 creditPeriods 往前顶同一个顺序：到期日、下单日、录入先后、id（面板上列的顺序不一样，按面板顺序预告会和记完的分法对不上）
+  const order = [...bill.rows, ...bill.upcoming].sort(
+    (a, b) =>
+      (a.due.date < b.due.date ? -1 : a.due.date > b.due.date ? 1 : 0) ||
+      (a.tx.date < b.tx.date ? -1 : a.tx.date > b.tx.date ? 1 : 0) ||
+      (a.tx.created_at < b.tx.created_at ? -1 : a.tx.created_at > b.tx.created_at ? 1 : 0) ||
+      (a.tx.id < b.tx.id ? -1 : a.tx.id > b.tx.id ? 1 : 0),
+  )
+  for (const r of order) {
     if (left <= 0) break
     const need = r.due.amount - r.paid
     if (need <= 0) continue
     const amount = Math.min(left, need)
     left -= amount
-    hits.push({ due: r.due, amount })
+    hits.push({ due: r.due, amount, tx: r.tx })
   }
   return { hits, extra: left }
 }

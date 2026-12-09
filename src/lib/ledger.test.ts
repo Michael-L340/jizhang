@@ -97,3 +97,12 @@ describe('流水页源码：默认全部', () => {
     expect(src).not.toMatch(/monthOf\(today\(\)\)/)
   })
 })
+
+describe('月份那行写整个月的数（2026-12-09 挑刺测试）', () => {
+  it('只画了前几天，月份合计也是整个月的', () => {
+    const t = (id: string, date: string, amount: number) => ({ id, date, amount, type: 'expense', account_id: 'a', to_account_id: null, category_id: 'c', note: null, installments: null, settles: null, hidden: null, is_offset: null, created_at: `${date}T00:00:00.000Z` }) as Transaction
+    const days = groupByDay([t('1', '2026-10-30', 100), t('2', '2026-10-02', 900), t('3', '2026-09-01', 50)])
+    const secs = monthSections(days.slice(0, 1), days)
+    expect(secs.map((s) => [s.ym, s.expense, s.days.length])).toEqual([['2026-10', 1000, 1]])
+  })
+})

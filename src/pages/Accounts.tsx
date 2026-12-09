@@ -213,8 +213,22 @@ export function Accounts() {
   const billRows = useMemo(() => [...(bill?.rows ?? []), ...(bill?.upcoming ?? [])], [bill])
   // 本期还没还的 / 已经付过的（本期还清了的 + 被「已经付过了」或勾选结清的往后几期）/ 往后还欠着的，三栏分开
   const dueRows = useMemo(() => (bill?.rows ?? []).filter((r) => r.paid < r.due.amount), [bill])
-  const paidRows = useMemo(() => [...(bill?.rows ?? []).filter((r) => r.paid >= r.due.amount), ...(bill?.upcoming ?? []).filter((r) => r.settledBy)], [bill])
-  const upRows = useMemo(() => (bill?.upcoming ?? []).filter((r) => !r.settledBy), [bill])
+  // 往后的期被勾选还满了（提前还）也划进「已经付过了」：留在「往后还有」里勾选框点了没反应，期数金额也对不上（2026-12-09 挑刺测试）
+  const paidRows = useMemo(() => [...(bill?.rows ?? []).filter((r) => r.paid >= r.due.amount), ...(bill?.upcoming ?? []).filter((r) => r.settledBy || r.paid >= r.due.amount)], [bill])
+  const upRows = useMemo(() => (bill?.upcoming ?? []).filter((r) => !r.settledBy && r.paid < r.due.amount), [bill])
+  /**
+   * 这一期是被哪条记录付掉的（长按能撤销 / 去改）：结清它的那条，或者勾了这一期、一笔就把它还满的那笔还款。
+   * 被往前顶的钱还满的不算（那笔钱没指名它，撤销不了）
+   */
+  const payerOf = (r: BillRow): string | null => {
+    if (r.settledBy) return r.settledBy
+    const srcs = [...new Set(r.paidBy.map((x) => x.src))]
+    if (r.paid < r.due.amount || srcs.length !== 1) return null
+    const t = txs.find((x) => x.id === srcs[0])
+    return t?.type === 'transfer' && (t.settle_parts ?? []).includes(keyOf(r)) ? t.id : null
+  }
+  /** 撤销要去改那笔还款（它还勾了别的），而不是整笔删掉 */
+  const editsInstead = (t: Transaction | null) => t?.type === 'transfer' && ((t.settles ?? []).length > 1 || (t.settle_parts ?? []).length > 0)
   const [paidOpen, setPaidOpen] = useState(false)
   // 这个白条上最近的几笔还款，点一条可以回去改勾选（勾错了不用删掉重记）
   const recentRepays = useMemo(
@@ -324,9 +338,10 @@ export function Accounts() {
     if (!bill || editingRepay || !repayCents || repayCents <= 0 || coverAll) return ''
     const { hits, extra } = previewRepay(bill, repayCents)
     if (!hits.length) return extra > 0 ? `无待还，${fmtYuan(extra, { symbol: true })}计入余额` : ''
-    const parts = hits.map((h) => `${mmdd(h.due.date)}期${fmtYuan(h.amount, { symbol: true })}`)
+    // 带上是哪一单：同一天到期好几单时，光写「12/17期」看不出抵的是谁
+    const parts = hits.map((h) => `${h.tx.note || (h.tx.category_id ? catMap.get(h.tx.category_id)?.name : '') || '未分类'} ${mmdd(h.due.date)}期${fmtYuan(h.amount, { symbol: true })}`)
     return `抵${parts.join('、')}${extra > 0 ? `，超出${fmtYuan(extra, { symbol: true })}计入余额` : ''}`
-  }, [bill, editingRepay, repayCents, coverAll])
+  }, [bill, editingRepay, repayCents, coverAll, catMap])
   // 勾了单又多付、选「顶到下一期」：多出来的超过往后全部欠款时，剩下的存成余额，要说一声
   const aheadExtra = useMemo(() => {
     if (!bill || editingRepay || repayDelta <= 0 || moreMode !== 'ahead' || !repayCents) return 0
@@ -361,12 +376,18 @@ export function Accounts() {
     setFromOpen(false)
     // settles 存的是整单 id，而清单的键带期数。能被结清的只有「一次还清」的单，所以固定是 #1；
     // 分期勾的那几期存在 settle_parts 里，本来就是「哪一单#第几期」（0016 之前的还款没有，分期那几行就不勾）
-    setPicked(new Set([...(t.settles ?? []).map((id) => `${id}#1`), ...(t.settle_parts ?? [])]))
+    const keys = new Set([...(t.settles ?? []).map((id) => `${id}#1`), ...(t.settle_parts ?? [])])
+    setPicked(keys)
     setRepayInput(yuanStr(t.amount))
-    // 当时记了差额校准的，就是「勾上的全部算还清」；没记的就是钱照旧往前顶。改的时候默认照原样
+    // 当时记了差额校准的，就是「勾上的全部算还清」；金额和勾的对不上、又没记差额的，是选了「下期再还 / 顶到下一期」。
+    // 当时正好对得上的（没有差额可言）：和记新还款一样默认「优惠 / 抹零」「利息 / 手续费」——不然同样改小金额，
+    // 新记和编辑记出来的欠款不一样（2026-12-09 挑刺测试）
     const had = acc ? diffsOf(t.id, acc).length > 0 : false
-    setLessMode(had ? 'free' : 'later')
-    setMoreMode(had ? 'fee' : 'ahead')
+    const b0 = acc ? creditBill(txs, acc, today0, t.id) : null
+    const sum0 = b0 ? [...b0.rows, ...b0.upcoming].filter((r) => keys.has(keyOf(r))).reduce((x, r) => x + r.due.amount - r.paid, 0) : 0
+    const chose = !had && sum0 > 0 && t.amount !== sum0
+    setLessMode(chose ? 'later' : 'free')
+    setMoreMode(chose ? 'ahead' : 'fee')
     setDiffTo(acc ? (diffsOf(t.id, acc)[0]?.settles?.[1] ?? null) : null)
   }
 
@@ -534,15 +555,20 @@ export function Accounts() {
       let ok = true
       for (const m of marks) ok = (await removeTx(m.id)) && ok
       setBusy(false)
+      // 回到待还的那一期重新勾上（本期的才勾：和打开面板时默认只勾本期一样），金额跟着勾选走
+      if (ok && r.state !== 'upcoming' && samePanel(credit.id)) {
+        setPicked((prev) => new Set([...prev, keyOf(r)]))
+        setRepayInput(null)
+      }
       const extra = r.dupes.length
       if (ok) showToast(extra ? `已撤销（含旧版多记的${extra}条）` : '已撤销「已经付过了」，此期恢复为待还', async () => {
         for (const m of marks) await addTx(m)
       })
       return
     }
-    const t = txs.find((x) => x.id === r.settledBy)
+    const t = txs.find((x) => x.id === payerOf(r))
     if (!t) return
-    if (t.type === 'transfer' && (t.settles ?? []).length > 1) {
+    if (editsInstead(t)) {
       editRepay(t)
       return
     }
@@ -585,7 +611,7 @@ export function Accounts() {
     const t = editingRepay
     if (!t) return
     const n = t.settles?.length ?? 0
-    if (!window.confirm(`删除${t.date}的还款¥${fmtYuan(t.amount)}？${n ? `其结清的${n}单将恢复为待还。` : ''}`)) return
+    if (!window.confirm(`删除${mmdd(t.date)}的还款¥${fmtYuan(t.amount)}？${n ? `其结清的${n}单将恢复为待还。` : ''}`)) return
     // 挂在它上面的差额校准一起删：留着就成了一条没头没尾的校准
     const diffs = creditTarget2 ? diffsOf(t.id, creditTarget2) : []
     setBusy(true)
@@ -696,7 +722,8 @@ export function Accounts() {
             <span className={allOn ? 'text-brand-ink font-medium' : 'text-muted'}>
               {mmdd(g.date)} 到期 · {g.rows.length} 笔
             </span>
-            <span className={`num ${allOn ? 'text-brand-ink font-medium' : 'text-muted'}`}>{fmtYuan(g.total, { symbol: true })}</span>
+            {/* 和「往后还有 N 期 · ¥X」、勾选加总同一个口径：还欠多少 */}
+            <span className={`num ${allOn ? 'text-brand-ink font-medium' : 'text-muted'}`}>{fmtYuan(g.rows.reduce((x, r) => x + r.due.amount - r.paid, 0), { symbol: true })}</span>
           </button>
           <div className="border-t border-line">{g.rows.map((r) => billLine(r, false))}</div>
         </div>
@@ -707,7 +734,7 @@ export function Accounts() {
   /** 「已经付过了」那一栏的一行：没有勾选框，点了没反应；被那条记录 / 那笔还款结清的长按能撤销 */
   function paidLine(r: BillRow) {
     const { icon, title } = planTitle(r.tx.category_id, r.tx.note)
-    const by = repayById(r.settledBy)
+    const by = repayById(payerOf(r))
     return (
       <div
         key={keyOf(r)}
@@ -914,7 +941,8 @@ export function Accounts() {
                 {credits.map((c) => {
                   const owed = Math.max(0, -(bal[c.id] ?? 0))
                   const d = due.get(c.id) ?? 0
-                  const n = creditBill(txs, c, today0).rows.length
+                  // 只数还欠着的（本期全还清了还写「本期2笔」像是没还）
+                  const n = creditBill(txs, c, today0).rows.filter((r) => r.paid < r.due.amount).length
                   return (
                     <button key={c.id} type="button" className="w-full text-left flex items-center gap-2.5 py-2.5" onClick={() => openCredit(c)}>
                       <AccountIcon name={c.name} size={28} />
@@ -1175,7 +1203,7 @@ export function Accounts() {
                           <span className="text-muted"> · {t.account_id ? nameOf(t.account_id) : '?'}</span>
                         </span>
                         <span className="text-[11px] text-muted shrink-0 num">
-                          {[t.settles?.length ? `结清${t.settles.length}单` : '', d ? `差额${fmtYuan(Math.abs(d))}` : ''].filter(Boolean).join(' · ')}
+                          {[t.settles?.length ? `结清${t.settles.length}单` : '', t.settle_parts?.length ? `勾${t.settle_parts.length}期` : '', d ? `差额${fmtYuan(Math.abs(d))}` : ''].filter(Boolean).join(' · ')}
                         </span>
                         <span className="num text-sm font-medium shrink-0">¥{fmtYuan(t.amount)}</span>
                         <span className="text-muted text-xs shrink-0">›</span>
@@ -1237,21 +1265,21 @@ export function Accounts() {
           <>
             <div className="text-[11px] text-muted num mb-2">
               ¥{fmtYuan(menuRow.tx.amount)}
-              {menuRow.due.of > 1 ? ` · 第 ${menuRow.due.seq}/${menuRow.due.of} 期 ¥${fmtYuan(menuRow.due.amount)}` : ''}
-              {creditTarget2.repay_day ? ` · ${mmdd(menuRow.due.date)} 到期` : ''}
+              {menuRow.due.of > 1 ? ` · 第${menuRow.due.seq}/${menuRow.due.of}期 · ¥${fmtYuan(menuRow.due.amount)}` : ''}
+              {creditTarget2.repay_day ? ` · ${mmdd(menuRow.due.date)}到期` : ''}
             </div>
             <div className="rounded-xl border border-line overflow-hidden mb-1">
-              {menuRow.settledBy ? (
+              {payerOf(menuRow) ? (
                 <button type="button" disabled={busy} className="w-full text-left px-3 py-3 border-b border-line last:border-b-0 disabled:opacity-40" onClick={() => undoPaid(menuRow)}>
                   <span className="block text-[15px]">
-                    {repayById(menuRow.settledBy)?.type === 'transfer' && (repayById(menuRow.settledBy)?.settles ?? []).length > 1 ? '编辑还款' : '撤销「已经付过了」'}
+                    {editsInstead(repayById(payerOf(menuRow))) ? '编辑还款' : '撤销「已经付过了」'}
                   </span>
                   <span className="block text-[11px] text-muted">
-                    {repayById(menuRow.settledBy)?.type !== 'transfer'
+                    {repayById(payerOf(menuRow))?.type !== 'transfer'
                       ? '此单恢复为待还'
-                      : (repayById(menuRow.settledBy)?.settles ?? []).length > 1
-                        ? '该笔还款同时结清了其他订单'
-                        : `删除${mmdd(repayById(menuRow.settledBy)?.date ?? today0)}的还款，此单恢复为待还`}
+                      : editsInstead(repayById(payerOf(menuRow)))
+                        ? `${mmdd(repayById(payerOf(menuRow))?.date ?? today0)}的还款还勾了其他各期`
+                        : `删除${mmdd(repayById(payerOf(menuRow))?.date ?? today0)}的还款，此单恢复为待还`}
                   </span>
                 </button>
               ) : menuRow.paid < menuRow.due.amount ? (
@@ -1261,7 +1289,7 @@ export function Accounts() {
                 </button>
               ) : null}
               {/* 已经付过的只给「撤销」 */}
-              {creditTarget2.repay_day && !menuRow.settledBy ? (
+              {creditTarget2.repay_day && !payerOf(menuRow) ? (
                 <button
                   type="button"
                   disabled={busy}

@@ -22,18 +22,25 @@ export interface MonthSection {
  * 按天分好组（新的在前）的流水再按月分节，每节开头一条月份标题。
  * 等式：各节的支出之和 = 各天的支出之和（收入同理），ledger.test.ts 拿随机账本守着。
  */
-export function monthSections(days: DayGroup[]): MonthSection[] {
+export function monthSections(days: DayGroup[], all: readonly DayGroup[] = days): MonthSection[] {
+  // 月份那行写整个月的数：一次只画一部分天（翻到底再加），只加画出来的那几天的话，
+  // 第一屏的「10 月支出」比翻完小一大截（2026-12-09 挑刺测试）。all = 没截断的全部天
+  const monthSum = new Map<string, { expense: number; income: number }>()
+  for (const d of all) {
+    const m = monthSum.get(monthOf(d.date)) ?? { expense: 0, income: 0 }
+    m.expense += d.expense
+    m.income += d.income
+    monthSum.set(monthOf(d.date), m)
+  }
   const out: MonthSection[] = []
   for (const d of days) {
     const ym = monthOf(d.date)
     let s = out[out.length - 1]
     if (!s || s.ym !== ym) {
-      s = { ym, expense: 0, income: 0, days: [] }
+      s = { ym, ...(monthSum.get(ym) ?? { expense: 0, income: 0 }), days: [] }
       out.push(s)
     }
     s.days.push(d)
-    s.expense += d.expense
-    s.income += d.income
   }
   return out
 }
