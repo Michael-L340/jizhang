@@ -192,6 +192,13 @@ export function Accounts() {
   const withDebt = credits.filter((c) => (bal[c.id] ?? 0) < 0).length
   const [creditOpen, setCreditOpen] = usePersistedState('jz_acc_creditOpen', false)
   const [creditTarget2, setCreditTarget2] = useState<Account | null>(null)
+  /** 从流水页跳进来改还款的：面板关了（保存、删除、点外面）就回流水页。见下面 ?repay= 那段 */
+  const pendingBack = useRef(false)
+  const backOnClose = useRef(false)
+  const dropBack = () => {
+    pendingBack.current = false
+    backOnClose.current = false
+  }
   // 面板按「一行 = 一期」画：本期该还的在上面，往后没到期的灰着列在下面。
   /** 勾选的行（存「支出 id + 第几期」）。默认全勾本期那几行，金额就是本期该还 */
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
@@ -271,6 +278,7 @@ export function Accounts() {
   // 再点一次「账户」：收起白条、关掉弹层、滚回顶部。
   // repayFrom 不清——「我一般用中国银行还」是偏好，不是「这次在看什么」。
   useTabReset(() => {
+    dropBack()
     setCreditOpen(false)
     setTarget(null)
     setCreditTarget2(null)
@@ -287,7 +295,8 @@ export function Accounts() {
   const diffToEff = diffTo && pickedOrders.some((o) => o.id === diffTo) ? diffTo : null
   /** 要不要问「差额算在哪一单」：甲开着、勾上的全部算还清、勾了不止一单；多付而且设了利息分类的整笔进那个分类，不用问 */
   const askDiffTo = Boolean(byRepay) && coverAll && pickedOrders.length > 1 && !(repayDelta > 0 && byRepay?.interestCat)
-  const diffSettles = (repayId: string) => (askDiffTo && diffToEff ? [repayId, diffToEff] : [repayId])
+  // 甲关着时不问，但以前选过的「计入哪一单」原样留着（以后再开甲还在）；甲开着却不用问的（只勾一单、多付进利息分类）就不留
+  const diffSettles = (repayId: string) => ((askDiffTo || !byRepay) && diffToEff ? [repayId, diffToEff] : [repayId])
   /** 挂在某笔还款上的差额校准 */
   const diffsOf = (repayId: string, acc: Account) => txs.filter((t) => repayDiffOf(t, acc, new Set([repayId])) === repayId)
   const diffNote = (cents: number) => (cents > 0 ? '还款差额 · 优惠 / 抹零' : '还款差额 · 利息 / 手续费')
@@ -325,6 +334,8 @@ export function Accounts() {
   }, [bill, editingRepay, repayDelta, moreMode, repayCents])
 
   function openCredit(a: Account) {
+    // 用户在面板里自己换了事做（取消编辑、核对待还、再点一下「账户」）：不再算「关了就回流水页」
+    dropBack()
     setCreditTarget2(a)
     setEditingRepay(null)
     // 默认只勾本期那几行（含逾期），往后的留着不勾——想提前还自己去勾。
@@ -363,22 +374,25 @@ export function Accounts() {
   // 直接打开那个白条的面板、进「编辑还款」；面板一关（保存、删除、点外面）就回流水页
   const nav = useNavigate()
   const [params, setParams] = useSearchParams()
-  /** 跳过来的那一下置 pending，等面板真的打开了才转成 backOnClose（同一轮里面板的 state 还没生效，不能直接判「关了」） */
-  const pendingBack = useRef(false)
-  const backOnClose = useRef(false)
+  // 跳过来的那一下置 pendingBack，等面板真的打开了才转成 backOnClose（同一轮里面板的 state 还没生效，不能直接判「关了」）
   const repayParam = params.get('repay')
   useEffect(() => {
     if (!repayParam) return
     const t = txs.find((x) => x.id === repayParam && x.type === 'transfer')
-    const acc = t ? credits.find((c) => c.id === t.to_account_id) ?? null : null
+    // 归档了的白条也要能打开（流水页那边按全部账户认的）
+    const acc0 = t?.to_account_id ? accMap.get(t.to_account_id) : undefined
+    const acc = acc0?.kind === 'credit' ? acc0 : null
     if (!t && !txs.length) return // 账本还没出来，等一下
     setParams({}, { replace: true })
-    if (!t || !acc) return
+    if (!t || !acc) {
+      showToast('未找到这笔还款')
+      return
+    }
     openCredit(acc)
     editRepay(t, acc)
     pendingBack.current = true
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repayParam, txs, credits])
+  }, [repayParam, txs, accMap])
   useEffect(() => {
     if (creditTarget2) {
       if (pendingBack.current) backOnClose.current = true
@@ -949,7 +963,7 @@ export function Accounts() {
       <Sheet
         open={Boolean(creditTarget2)}
         onClose={() => setCreditTarget2(null)}
-        title={creditTarget2 ? `${creditTarget2.name} · ${creditTitle(bal[creditTarget2.id] ?? 0)}` : ''}
+        title={creditTarget2 ? `${creditTarget2.name} · ${creditTitle(bal[creditTarget2.id] ?? balances(otxs, [creditTarget2])[creditTarget2.id] ?? 0)}` : ''}
         footer={
           creditTarget2 ? (
             <>
@@ -1176,6 +1190,7 @@ export function Accounts() {
               className="w-full rounded-2xl bg-brand-soft text-brand-ink py-3 font-medium mt-2"
               onClick={() => {
                 const a = creditTarget2
+                dropBack()
                 setCreditTarget2(null)
                 open(a)
               }}

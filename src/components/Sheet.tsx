@@ -39,8 +39,9 @@ export function Sheet({ open, onClose, title, children, footer }: Props) {
           <div className="mx-auto h-1 w-10 rounded-full bg-line" />
           {title ? <div className="px-4 pt-2 text-base font-semibold">{title}</div> : null}
         </div>
-        <div className={`overflow-y-auto overscroll-contain px-4 ${footer ? 'pb-3' : 'pb-4 safe-bottom'}`}>{children}</div>
-        {footer ? <div className="shrink-0 border-t border-line px-4 pt-2.5 pb-4 safe-bottom shadow-[0_-6px_16px_rgba(0,0,0,0.04)]">{footer}</div> : null}
+        {/* 键盘弹起时整块已经摆在键盘上面，不用再让出底部安全区（不然键盘上方空一条） */}
+        <div className={`overflow-y-auto overscroll-contain px-4 ${footer ? 'pb-3' : `pb-4 ${kb ? '' : 'safe-bottom'}`}`}>{children}</div>
+        {footer ? <div className={`shrink-0 border-t border-line px-4 pt-2.5 pb-4 ${kb ? '' : 'safe-bottom'} shadow-[0_-6px_16px_rgba(0,0,0,0.04)]`}>{footer}</div> : null}
       </div>
     </div>,
     document.body,

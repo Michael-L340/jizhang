@@ -41,6 +41,10 @@ describe('哪些流水点进去改要跳白条面板', () => {
     expect(read('../pages/Ledger.tsx')).toContain('onClick={() => nav(editPathOf(t, txs, allAccounts))}')
     expect(read('../components/TxSwipe.tsx')).toContain("if (action === 'edit') nav(editPathOf(tx, st.transactions, st.accounts))")
     expect(read('../components/TxSwipe.tsx')).toContain('repayDiffsOf(tx, st.transactions, st.accounts)')
+    // 从流水页跳进来的面板：用户在面板里换了事做（取消、核对待还、再点「账户」）就不再「关了回流水页」（2026-12-09 审查抓到的）
+    const acc = read('../pages/Accounts.tsx')
+    expect(acc.match(/dropBack\(\)/g)?.length).toBeGreaterThanOrEqual(3)
+    expect(acc).toContain("const acc0 = t?.to_account_id ? accMap.get(t.to_account_id) : undefined") // 归档的白条也能打开
     expect(read('../pages/Entry.tsx')).toContain('if (editing && panelRepayOf(editing, txs, allAccounts)) nav(editPathOf(editing, txs, allAccounts), { replace: true })')
   })
 })

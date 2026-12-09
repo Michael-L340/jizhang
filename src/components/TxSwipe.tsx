@@ -62,7 +62,8 @@ export function TxSwipe({ tx, children }: Props) {
     const st = useStore.getState()
     const repay = panelRepayOf(tx, st.transactions, st.accounts)
     const group = repay ? [repay, ...repayDiffsOf(repay, st.transactions, st.accounts)] : [tx]
-    for (const t of group) if (t.date !== d && !(await editTx({ ...t, date: d }))) return
+    // 一条失败也接着挪别的（失败的那条 store 会回滚并提示），不然还款挪了、差额留在旧日子
+    for (const t of group) if (t.date !== d) await editTx({ ...t, date: d })
   }
 
   const onDown = (e: React.PointerEvent) => {
