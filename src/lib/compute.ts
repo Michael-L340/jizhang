@@ -912,18 +912,6 @@ export function creditPeriods(book: Transaction[], acc: Account, ignoreRepayId?:
   const txs = orig.some((t) => rawFlow(t) !== t) ? orig.map(rawFlow) : orig
   // 结清金额只算这个白条上的支出（同上）
   const amountOf = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t.amount]))
-  const settled = settledIds(txs, ignoreRepayId, acc.id)
-  const orders = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t]))
-
-  const flat: { tx: Transaction; due: Installment; selectable: boolean; settledBy: string | null }[] = []
-  // 哪一单被哪笔还款结清了（同一单被两笔指名时认先记的那笔，和 settledIds 一样只认还进这个白条的转账）
-  const settledByOf = new Map<string, string>()
-  for (const t of txs) {
-    if (t.type !== 'transfer' || t.to_account_id !== acc.id || t.id === ignoreRepayId) continue
-    for (const id of t.settles ?? []) if (settled.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
-  }
-  /** 「已经付过了」的标，等排好期再落到具体那一期上 */
-  const marks: { t: Transaction; order: Transaction; seq: number | null; exact: boolean }[] = []
   // 还款差额：挂在某笔还款上的校准，并进那笔还款里算（少付 +、多付 -）。这样勾上的单正好被抵掉，
   // 不会一部分算结清、差额又被当成没指名的还款往前顶到别的单上
   const repayIds = new Set(txs.filter((t) => t.type === 'transfer' && t.to_account_id === acc.id).map((t) => t.id))
@@ -932,17 +920,43 @@ export function creditPeriods(book: Transaction[], acc: Account, ignoreRepayId?:
     const r = repayDiffOf(t, acc, repayIds)
     if (r) diffOf.set(r, (diffOf.get(r) ?? 0) + t.amount)
   }
+  const settledSum = (t: Transaction) => (t.settles ?? []).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
+  /**
+   * 钱不够付勾的那几单的还款（「下期再还」，或在别处把金额改小了）：勾的单**不算结清**，这笔钱先补这几单，
+   * 没补上的照旧欠着（和勾分期一样，排在最后补）。以前照样整单结清、差的那点钱凭空消失，
+   * 面板的「还差」比账户欠款少一截（2026-12-09 查出来的）。
+   */
+  const shortRepay = new Set(
+    txs
+      .filter((t) => t.type === 'transfer' && t.to_account_id === acc.id && t.settles?.length)
+      .filter((t) => t.amount + (diffOf.get(t.id) ?? 0) < settledSum(t))
+      .map((t) => t.id),
+  )
+  const settled = settledIds(shortRepay.size ? txs.filter((t) => !shortRepay.has(t.id)) : txs, ignoreRepayId, acc.id)
+  const orders = new Map(txs.filter((t) => t.type === 'expense' && t.account_id === acc.id).map((t) => [t.id, t]))
+
+  const flat: { tx: Transaction; due: Installment; selectable: boolean; settledBy: string | null }[] = []
+  // 哪一单被哪笔还款结清了（同一单被两笔指名时认先记的那笔，和 settledIds 一样只认还进这个白条的转账）
+  const settledByOf = new Map<string, string>()
+  for (const t of txs) {
+    if (t.type !== 'transfer' || t.to_account_id !== acc.id || t.id === ignoreRepayId || shortRepay.has(t.id)) continue
+    for (const id of t.settles ?? []) if (settled.has(id) && !settledByOf.has(id)) settledByOf.set(id, t.id)
+  }
+  /** 「已经付过了」的标，等排好期再落到具体那一期上 */
+  const marks: { t: Transaction; order: Transaction; seq: number | null; exact: boolean }[] = []
   /** 没指明给谁的钱，排队从最早一期往后顶 */
   const pool: Chunk[] = []
   /** 勾了分期的还款，排好期再按勾的那几期发 */
-  const partRepays: { t: Transaction; cents: number }[] = []
+  const partRepays: { t: Transaction; cents: number; keys: string[] }[] = []
   const chunk = (t: Transaction, cents: number): Chunk => ({ src: t.id, date: t.date, created: t.created_at, cents })
   for (const t of txs) {
     if (t.type === 'transfer' && t.to_account_id === acc.id) {
       if (t.id === ignoreRepayId) continue
-      const allocated = (t.settles ?? []).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
-      const cents = Math.max(0, t.amount + (diffOf.get(t.id) ?? 0) - allocated)
-      if (t.settle_parts?.length) partRepays.push({ t, cents })
+      const short = shortRepay.has(t.id)
+      const cents = Math.max(0, t.amount + (diffOf.get(t.id) ?? 0) - (short ? 0 : settledSum(t)))
+      // 钱不够的：勾的一次还清的单（第 1 期）和勾的分期一起，排在最后补
+      const keys = [...(short ? (t.settles ?? []).map((id) => `${id}#1`) : []), ...(t.settle_parts ?? [])]
+      if (keys.length) partRepays.push({ t, cents, keys })
       else if (cents > 0) pool.push(chunk(t, cents))
       continue
     }
@@ -1063,9 +1077,9 @@ export function creditPeriods(book: Transaction[], acc: Account, ignoreRepayId?:
   // 补完还剩的（多还了，或勾的那期已经被别的钱还满了）最后往前顶
   const extra: Chunk[] = []
   partRepays.sort((a, b) => chunkCmp(chunk(a.t, 0), chunk(b.t, 0)))
-  for (const { t, cents } of partRepays) {
+  for (const { t, cents, keys } of partRepays) {
     const q = [chunk(t, cents)]
-    const idx = [...new Set(t.settle_parts)]
+    const idx = [...new Set(keys)]
       .map((k) => indexOf.get(k))
       .filter((i): i is number => i !== undefined && !flat[i].settledBy)
       .sort((a, b) => a - b)

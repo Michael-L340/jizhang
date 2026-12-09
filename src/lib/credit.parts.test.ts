@@ -97,6 +97,42 @@ describe('勾哪期就记哪期（随机乱账 400 份）', () => {
     expect(checked).toBeGreaterThan(50)
   })
 
+  it('勾了一次还清的单、钱却不够（下期再还 / 在别处改小了金额）：不算结清，钱先补勾的，没还的照旧欠着，账对得上', () => {
+    // 以前这几单照样整单结清，差的那点钱凭空消失：面板「还差」比账户欠款少一截（2026-12-09）
+    let checked = 0
+    for (let seed = 1; seed <= 400; seed++) {
+      const { acc, txs, today, r } = makeLedger(seed)
+      const b = creditBill(txs, acc, today)
+      if (unpaidOf(b) !== owedOf(txs, acc)) continue
+      const open = allRows(b).filter((x) => x.paid < x.due.amount && !x.settledBy && (x.due.of > 1 || x.paid === 0))
+      const whole = open.filter((x) => x.due.of === 1)
+      if (!whole.length) continue
+      const picked = [...new Set([whole[0], ...open.filter(() => r() < 0.3)])]
+      const full = repayOf(acc, picked, `s${seed}`, today)
+      const rep = { ...full, amount: Math.max(1, full.amount - 1 - Math.floor(r() * full.amount * 0.5)) }
+      const next = [...txs, rep]
+      const after = creditBill(next, acc, today)
+      const where = `种子 ${seed}`
+      if (unpaidOf(after) !== owedOf(next, acc)) expect.fail(`${where}：没还的 ${unpaidOf(after)} ≠ 欠款 ${owedOf(next, acc)}`)
+      // 钱连勾的一次还清的单都不够：这几单一单都不能算结清（够付一次还清的、只是分期少了，一次还清的照旧结清）
+      const wholeSum = picked.filter((x) => x.due.of === 1).reduce((s0, x) => s0 + x.due.amount, 0)
+      if (rep.amount < wholeSum) for (const x of allRows(after)) if (x.settledBy === rep.id) expect.fail(`${where}：钱不够还被当成结清了 ${keyOf(x)}`)
+      const before = paidMap(b)
+      const am = paidMap(after)
+      const keys = new Set(picked.map(keyOf))
+      const dueOf = new Map(allRows(b).map((x) => [keyOf(x), x.due.amount]))
+      let gained = 0
+      for (const [key, p] of before) {
+        const now = am.get(key) ?? dueOf.get(key)!
+        if (!keys.has(key) && now !== p) expect.fail(`${where}：没勾的 ${key} 从 ${p} 变成 ${now}`)
+        if (keys.has(key)) gained += now - p
+      }
+      if (gained !== rep.amount) expect.fail(`${where}：勾的一共多还了 ${gained}，还款是 ${rep.amount}`)
+      checked++
+    }
+    expect(checked).toBeGreaterThan(50)
+  })
+
   it('同一期被两笔还款勾了：先记的那笔给，后一笔给不了的钱往前顶，账照样对得上', () => {
     let checked = 0
     for (let seed = 1; seed <= 400; seed++) {

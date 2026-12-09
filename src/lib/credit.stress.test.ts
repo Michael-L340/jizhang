@@ -255,16 +255,15 @@ describe('白条账单：随机账本压力测试', () => {
     }
   })
 
-  it('已知的例外：勾了结清却没给够钱，账单会比余额少算——不拦，但要有数', () => {
-    // 界面上勾了 5.99 却手填 3.00，底下有黄字提醒「对不上」但不拦（平台合并扣款、收零头都可能）。
-    // 这时「未还合计 ≡ 欠款」不再成立：那单整单退出账单，而钱只给了一部分。
-    // 写在这里是为了把它钉成**已知行为**，哪天有人顺手改掉了会红。
+  it('勾了结清却没给够钱（下期再还）：不算结清，钱先补这一单，没还的照旧欠着——账单 ≡ 余额', () => {
+    // 2026-09 起这里钉的是「已知例外」：那单整单退出账单、差的钱凭空消失。2026-12-01 起差额要选：
+    // 选「不用还了」会记一条差额校准（钱正好够，不走这里）；选「下期再还」就是还欠着。2026-12-09 改成照实算。
     const acc: Account = { id: 'c', name: '白条', kind: 'credit', sort: 0, is_archived: false, repay_day: null, facade_offset: null, defer_after_repay: null }
     const cup: Transaction = { id: 'cup', date: '2026-09-01', type: 'expense', amount: 599, account_id: 'c', to_account_id: null, category_id: 'x', note: null, installments: null, settles: null, hidden: null, is_offset: null, created_at: '2026-09-01T00:00:01.000Z' }
     const short: Transaction = { id: 'p', date: '2026-09-02', type: 'transfer', amount: 300, account_id: 'boc', to_account_id: 'c', category_id: null, note: null, installments: null, settles: ['cup'], hidden: null, is_offset: null, created_at: '2026-09-02T00:00:01.000Z' }
     const b = creditBill([cup, short], acc, '2026-09-10')
-    expect(b.rows).toEqual([]) // 杯子被当成整单结清，退出账单
-    expect(b.left).toBe(0)
-    expect(balances([cup, short], [acc]).c).toBe(-299) // 余额诚实：还欠 2.99
+    expect(b.rows.map((r) => [r.tx.id, r.paid, r.settledBy])).toEqual([['cup', 300, null]]) // 杯子还欠 2.99，不算结清
+    expect(b.left).toBe(299)
+    expect(balances([cup, short], [acc]).c).toBe(-299) // 和余额对得上
   })
 })
