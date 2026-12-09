@@ -82,9 +82,10 @@ describe('pricePref：电价', () => {
 describe('白条支出按还款日算（甲）', () => {
   const row = (id: string, value: string) => ({ id, key: 'x', value, updated_at: '2026-12-09T00:00:00.000Z' })
   it('默认关：没有那一行、或不是 1，都是关', () => {
-    expect(byRepayOn([])).toBe(false)
-    expect(byRepayOn([row(BY_REPAY_PREF.id, '')])).toBe(false)
+    expect(byRepayOn([])).toBe(true) // 默认开（用户 2026-12-09）
+    expect(byRepayOn([row(BY_REPAY_PREF.id, '')])).toBe(true)
     expect(byRepayOn([row(BY_REPAY_PREF.id, '1')])).toBe(true)
+    expect(byRepayOn([row(BY_REPAY_PREF.id, '0')])).toBe(false)
   })
   it('利息分类只认还在的支出分类', () => {
     const cats = [{ id: 'fee', kind: 'expense' }, { id: 'pay', kind: 'income' }]

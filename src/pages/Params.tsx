@@ -252,7 +252,7 @@ function CreditGroup() {
       <div className="card px-4">
         <div className="py-3.5 flex items-center justify-between gap-3 border-b border-line last:border-0">
           <span className="text-[15px]">白条支出按还款日算</span>
-          <Switch on={on} disabled={busy} label="白条支出按还款日算" onChange={(v) => void save(BY_REPAY_PREF.id, BY_REPAY_PREF.key, v ? '1' : '')} />
+          <Switch on={on} disabled={busy} label="白条支出按还款日算" onChange={(v) => void save(BY_REPAY_PREF.id, BY_REPAY_PREF.key, v ? '1' : '0')} />
         </div>
         {on ? (
           <div className="py-3.5 flex items-center justify-between gap-3">

@@ -120,14 +120,15 @@ export const PRICE_PREF = { key: 'power.price', id: '70726566-0000-4000-8000-000
 
 /**
  * 甲：白条支出按还款日算（2026-12-09，lib/byRepay.ts）。value '1' = 开；没有这一行、或别的值 = 关。
- * 默认关：上线那一刻谁的统计都不变（和别的参数同一条规矩），用户自己在参数页打开。
+ * **默认开**（用户 2026-12-09 发布前定的「打开」，破了「默认值 = 上线前的数」那条规矩）：没设过 = 开，'0' = 关。
+ * 关掉写 '0'，不能删行（删了就回到默认的开）。
  */
 export const BY_REPAY_PREF = { key: 'credit.byRepay', id: '70726566-0000-4000-8000-000000000007' } as const
 /** 开了甲以后，多付的利息 / 手续费整笔算到哪个支出分类（分类 id）；'' / 没有 / 分类不在了 = 按比例算进那几单 */
 export const INTEREST_CAT_PREF = { key: 'credit.interestCat', id: '70726566-0000-4000-8000-000000000008' } as const
 
 export function byRepayOn(prefs: readonly Pref[]): boolean {
-  return rowOf(prefs, BY_REPAY_PREF.id)?.value === '1'
+  return rowOf(prefs, BY_REPAY_PREF.id)?.value !== '0'
 }
 
 /** 现在生效的「利息 / 手续费」分类：只认还在的支出分类 */
