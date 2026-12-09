@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { useKeyboardViewport } from '../lib/hooks'
 import { createPortal } from 'react-dom'
 
 interface Props {
@@ -16,6 +17,8 @@ interface Props {
  * 弹层会被底部导航条截断。
  */
 export function Sheet({ open, onClose, title, children, footer }: Props) {
+  // 弹层里有输入框（白条底栏的还款金额等）：键盘弹起时摆进看得见的那块，别被键盘盖住
+  const kb = useKeyboardViewport(open)
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -25,10 +28,11 @@ export function Sheet({ open, onClose, title, children, footer }: Props) {
 
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center" style={kb ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined} onClick={onClose}>
       <div className="absolute inset-0 bg-black/35" />
       <div
         className="relative w-full max-w-[430px] bg-card rounded-t-2xl max-h-[86dvh] flex flex-col"
+        style={kb ? { maxHeight: Math.max(kb.height - 24, 200) } : undefined}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 pt-2 pb-1">

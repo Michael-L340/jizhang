@@ -129,3 +129,37 @@ export function useTabReset(onReset?: () => void): void {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetAt])
 }
+
+/**
+ * 软键盘弹起时屏幕上还看得见的那一块（visualViewport），没弹键盘时为 null。
+ * iOS 主屏 App 弹键盘时布局视口不缩，position:fixed 贴底的弹层整块被键盘盖住，
+ * 助手的输入框就在键盘底下、看不见自己打了什么（用户 2026-12-09 截图）。
+ * 弹层拿到它就把自己摆进这一块里。两指放大时也会变小，那时不算键盘，返回 null。
+ */
+export function useKeyboardViewport(active: boolean): { top: number; height: number } | null {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null)
+  useEffect(() => {
+    const vv = typeof window === 'undefined' ? undefined : window.visualViewport
+    if (!active || !vv) {
+      setBox(null)
+      return
+    }
+    const update = () => {
+      const covered = window.innerHeight - vv.height - vv.offsetTop
+      const keyboard = vv.scale < 1.01 && (covered > 80 || vv.offsetTop > 0)
+      setBox((prev) => {
+        if (!keyboard) return null
+        const next = { top: Math.round(vv.offsetTop), height: Math.round(vv.height) }
+        return prev && prev.top === next.top && prev.height === next.height ? prev : next
+      })
+    }
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [active])
+  return box
+}

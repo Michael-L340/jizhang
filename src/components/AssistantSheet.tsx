@@ -17,6 +17,7 @@ import { guessIcon } from '../lib/icons'
 import { newId } from '../lib/id'
 import { fmtDuration, fmtKwh, fmtReading, fromBjInput, parseReading, preview, previewDoubt, toBjInput } from '../lib/meter'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
+import { useKeyboardViewport } from '../lib/hooks'
 import { AssistantError, useActiveAccounts, useStore } from '../lib/store'
 import type { Account, Category, MeterReading, Transaction } from '../types'
 
@@ -45,6 +46,11 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
   const [busy, setBusy] = useState(false)
   const ctlRef = useRef<AbortController | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  // 键盘弹起时整个弹层摆进键盘上面看得见的那块，输入框贴着键盘；最新的消息跟着露出来
+  const kb = useKeyboardViewport(open)
+  useEffect(() => {
+    if (kb) requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }))
+  }, [kb])
   const td = today()
 
   // 打开时：模式变了或闲了 30 分钟就先清空
@@ -188,9 +194,9 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
 
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center" style={kb ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined} onClick={onClose}>
       <div className="absolute inset-0 bg-black/35" />
-      <div className="relative w-full max-w-[430px] bg-card rounded-t-2xl h-[86dvh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div className="relative w-full max-w-[430px] bg-card rounded-t-2xl h-[86dvh] flex flex-col" style={kb ? { height: Math.max(kb.height - 24, 200) } : undefined} onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 pt-2 pb-2 px-4 border-b border-line">
           <div className="mx-auto h-1 w-10 rounded-full bg-line" />
           <div className="flex items-center justify-between pt-2">
@@ -246,8 +252,8 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
           )}
         </div>
         <form
-          className="shrink-0 border-t border-line px-4 pt-2 flex items-end gap-2 safe-bottom"
-          style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
+          className="shrink-0 border-t border-line px-4 pt-2 flex items-end gap-2"
+          style={{ paddingBottom: kb ? 10 : 'max(10px, env(safe-area-inset-bottom))' }}
           onSubmit={(e) => {
             e.preventDefault()
             void send(text)
