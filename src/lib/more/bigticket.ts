@@ -15,7 +15,7 @@
 // symbolOffset 挪的是圈本身（ECharts 把它记在 symbolPath 的 x / y 上），点击判定跟着挪，
 // 所以「点中哪个圈算哪个」照旧成立（bigticket.test.ts 用 SSR 在每个圈画出来的圆心上点一下验过）。
 // 换成 xAxis + 隐藏的 value y 轴也能错开，但 registry.pointMode 会把它当成「点绘图区取最近的 x 下标」，一天不到 1 px，点不中。
-import { bucketKeys, UNCATEGORIZED_NAME } from '../compute'
+import { bucketKeys, UNCATEGORIZED_NAME, uniqueOriginals } from '../compute'
 import { axisLabels } from '../chart'
 import { fmtDateZh, monthOf } from '../date'
 import { fmtYuan } from '../money'
@@ -57,7 +57,8 @@ const RIGHT = 'float:right;margin-left:16px;font-weight:600'
  * 图上的 data 也是按这张表的顺序生成的，三处同一个下标。
  */
 export function bigTickets(txs: Transaction[], start: string, end: string): Transaction[] {
-  return txs
+  // 甲开着时白条支出被拆成了几片：这张图照旧按下单日整笔画（原来那条），不然 3000 分三期画成三个 1000 的圈、600 分两期整单消失
+  return uniqueOriginals(txs)
     .filter((t) => t.type === 'expense' && t.date >= start && t.date <= end && t.amount >= BIG_CENTS)
     .sort(
       (a, b) =>

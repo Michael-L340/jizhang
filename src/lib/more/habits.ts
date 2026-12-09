@@ -1,5 +1,5 @@
 // 进阶统计 ·「记账习惯」：不画图，只有三个小数字。
-import { bookedDate, isFlow } from '../compute'
+import { bookedDate, isFlow, uniqueOriginals } from '../compute'
 import { addDays, daysBetween, monthOf, monthRange } from '../date'
 import type { Transaction } from '../../types'
 import { rangeSpan } from './span'
@@ -20,7 +20,8 @@ const isRecord = (t: Transaction) => t.type !== 'adjust'
 export function streakDays(txs: Transaction[], today: string): number {
   const days = new Set<string>()
   // 指定了抵哪一笔的抵消被 netBook 挪到了那一笔的日子上，「哪天记过账」要看它真正记的那天
-  for (const t of txs) if (isRecord(t)) days.add(bookedDate(t))
+  // 甲拆开的几片按原来那条算（还款差额换成的支出原来是校准，不算记账）
+  for (const t of uniqueOriginals(txs)) if (isRecord(t)) days.add(bookedDate(t))
   let d = days.has(today) ? today : addDays(today, -1)
   let n = 0
   while (days.has(d)) {
@@ -39,7 +40,8 @@ export function perDay(txs: Transaction[], start: string, end: string, today: st
   const days = daysBetween(start, last) + 1
   if (days <= 0) return null
   let n = 0
-  for (const t of txs) {
+  // 甲拆开的几片是同一笔（按原来那条数）
+  for (const t of uniqueOriginals(txs)) {
     const d = bookedDate(t)
     if (isFlow(t) && d >= start && d <= last) n++
   }

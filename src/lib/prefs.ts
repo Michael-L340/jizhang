@@ -131,9 +131,10 @@ export function byRepayOn(prefs: readonly Pref[]): boolean {
 }
 
 /** 现在生效的「利息 / 手续费」分类：只认还在的支出分类 */
-export function interestCatOf(prefs: readonly Pref[], categories: readonly { id: string; kind: string }[]): string | null {
+export function interestCatOf(prefs: readonly Pref[], categories: readonly { id: string; kind: string; is_archived?: boolean }[]): string | null {
   const v = rowOf(prefs, INTEREST_CAT_PREF.id)?.value ?? ''
-  return v && categories.some((c) => c.id === v && c.kind === 'expense') ? v : null
+  // 归档了的分类不再往里记（和删了一样，回到按比例）
+  return v && categories.some((c) => c.id === v && c.kind === 'expense' && !c.is_archived) ? v : null
 }
 
 export function numSpec(key: NumPrefKey): NumPrefSpec {

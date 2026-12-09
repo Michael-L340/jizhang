@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { AccountIcon } from '../components/AccountIcon'
 import { AssistantButton } from '../components/AssistantButton'
@@ -173,15 +173,15 @@ export function Ledger() {
   const label = (c: Category) => (c.is_archived ? `${c.name}（已归档）` : c.name)
 
   // 除了「哪个月」之外的条件都筛过的那些：每日小计从这里算（指定了抵哪一笔的抵消可能和那一笔不在同一个月，见 groupByDay）
+  const rootOf = useCallback((id: string) => {
+    const c = catMap.get(id)
+    return c ? (c.parent_id ?? c.id) : undefined
+  }, [catMap])
   const pool = useMemo(() => {
     // vtxs 已经是外页面的账本（藏了的记录整条不在），列表、合计、每日小计、搜索小计天然一个口径
     const base = searching ? searchTx(vtxs, q, names) : vtxs
-    const rootOf = (id: string) => {
-      const c = catMap.get(id)
-      return c ? (c.parent_id ?? c.id) : undefined
-    }
     return base.filter((t) => matchesFilter(t, eff, rootOf, creditIds))
-  }, [vtxs, eff, catMap, searching, q, names, creditIds])
+  }, [vtxs, eff, rootOf, searching, q, names, creditIds])
   const list = useMemo(() => (searching || all ? pool : pool.filter((t) => inMonth(t, ym))), [pool, searching, all, ym])
 
   const totalsByMonth = useMemo(() => monthTotals(otxs), [otxs])
@@ -202,7 +202,7 @@ export function Ledger() {
       const moved = pieces.reduce((x, p) => x + (p.date !== o.date ? p.amount : 0), 0)
       if (moved) tags.set(id, { text: `已按还款日计 ¥${fmtYuan(moved)}` })
     }
-    for (const [src, arr] of repayCover(otxs, accounts)) {
+    for (const [src, arr] of repayCover(otxs, byRepay.credits ?? accounts)) {
       const sum = arr.reduce((x, a) => x + a.cents, 0)
       const first = arr[0].order
       const name = first.note || describeTx(first, accMap, catMap).title
@@ -210,7 +210,18 @@ export function Ledger() {
     }
     return tags
   }, [otxs, byRepay, splitMap, accounts, accMap, catMap])
-  const groups = useMemo(() => groupByDay(list, { pool, split: splitMap }), [list, pool, splitMap])
+  // 甲开着时：拆开的那几片（和还款差额换成的支出）按同样的筛选条件筛，小计按它们算（和统计页同一个口径）。
+  // 分类、类型、账户看那一片自己的（差额换成的支出带着那一单的分类）；金额比原来那一笔（和「不看大额单笔」一样）；
+  // 搜索看原来那一笔有没有被搜到
+  const piecePool = useMemo(() => {
+    if (!splitMap) return null
+    const hit = searching ? new Set(searchTx(vtxs, q, names).map((t) => t.id)) : null
+    return otxs.filter((p) => p.split && (!hit || hit.has(p.split.id)) && matchesFilter({ ...p, amount: Math.abs(p.split.amount) }, eff, rootOf, creditIds))
+  }, [splitMap, otxs, searching, vtxs, q, names, eff, rootOf, creditIds])
+  const groups = useMemo(
+    () => groupByDay(list, { pool, split: splitMap, pieces: piecePool, inView: (d) => searching || all || d.slice(0, 7) === ym }),
+    [list, pool, splitMap, piecePool, searching, all, ym],
+  )
   // 抵消抵的是哪一笔、哪一笔被抵了多少：按这本账整本算（不按筛选后的 list），筛掉了那一笔标签照样在
   const links = useMemo(() => offsetLinks(vtxs), [vtxs])
   // 全部模式（搜索也是跨月的）按月分节，每节开头一条月份标题；只看一个月时就一节、不要标题（顶上已经写着了）
@@ -454,6 +465,24 @@ export function Ledger() {
               </span>
             </div>
             <div className={`card mx-4 divide-y divide-line overflow-hidden ${target === g.date ? 'day-flash' : ''}`}>
+              {/* 甲：这天的小计里有按还款日算过来的钱，可当天列表里没有那笔还款（被筛选筛掉了）——列出来是哪几单，点了跳到下单那天 */}
+              {g.moved?.length && !g.items.some((t) => repayTags.has(t.id)) ? (
+                g.moved.map((p) => {
+                  const o = p.split!
+                  const name = o.note || describeTx(o, accMap, catMap).title
+                  return (
+                    <button key={p.id} type="button" className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left text-sm active:bg-bg" onClick={() => gotoDay(o.type === 'adjust' ? p.date : o.date)}>
+                      <span className="min-w-0 truncate text-muted">
+                        {name} · 按还款日计{o.type === 'adjust' ? '' : <span className="text-brand-ink"> ›</span>}
+                      </span>
+                      <span className={`num shrink-0 ${p.type === 'income' ? 'text-income' : 'text-expense'}`}>
+                        {p.type === 'income' ? '+' : '-'}
+                        {fmtYuan(p.amount)}
+                      </span>
+                    </button>
+                  )
+                })
+              ) : null}
               {g.items.map((t) => (
                 <TxSwipe key={t.id} tx={t}>
                   <TxRow

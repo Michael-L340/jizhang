@@ -177,3 +177,53 @@ describe('流水页「做法1」：每一行在原来那天，每日小计按拆
     ])
   })
 })
+
+describe('2026-12-09 审查抓到的几处口径', () => {
+  const hb: Account = { id: 'hb', name: '花呗', kind: 'credit', sort: 6, is_archived: false, repay_day: 8, facade_offset: null, defer_after_repay: null }
+  const base = { account_id: hb.id, to_account_id: null, category_id: 'clothes', note: '羽绒服', installments: null, settles: null, hidden: null, is_offset: null } as const
+  const buy: Transaction = { ...base, id: 'buy', date: '2026-09-10', type: 'expense', amount: 300000, installments: 3, created_at: '2026-09-10T00:00:00.000Z' }
+  const r1: Transaction = { ...base, id: 'r1', date: '2026-10-08', type: 'transfer', amount: 100000, account_id: bank.id, to_account_id: hb.id, category_id: null, note: '还款', created_at: '2026-10-08T00:00:00.000Z' }
+  const lunch: Transaction = { ...base, id: 'l', date: '2026-10-05', type: 'expense', amount: 2000, account_id: bank.id, category_id: 'food', note: null, created_at: '2026-10-05T00:00:00.000Z' }
+
+  it('流水页筛了「支出」：还款那天一行都没有，挪过去的那片照样算进合计（那天单独列出来）', async () => {
+    const { groupByDay } = await import('./compute')
+    const all = [buy, r1, lunch]
+    const book = repayBook(all, [bank, hb])
+    const split = new Map<string, Transaction[]>()
+    for (const t of book) if (t.split) split.set(t.split.id, [...(split.get(t.split.id) ?? []), t])
+    const list = all.filter((t) => t.type === 'expense') // 还款转账被筛掉了
+    const pieces = book.filter((t) => t.split && t.type === 'expense')
+    const days = groupByDay(list, { pool: list, split, pieces })
+    expect(days.map((d) => [d.date, d.expense, d.items.length, (d.moved ?? []).map((p) => p.amount)])).toEqual([
+      ['2026-10-08', 100000, 0, [100000]],
+      ['2026-10-05', 2000, 1, []],
+      ['2026-09-10', 200000, 1, []],
+    ])
+    // 只看 9 月：10/8 那天不开
+    expect(groupByDay(list.filter((t) => t.date < '2026-10'), { pool: list, split, pieces, inView: (d) => d.startsWith('2026-09') }).map((d) => d.date)).toEqual(['2026-09-10'])
+  })
+
+  it('白条归档了也照样拆（opts.credits）：首页传没归档的账户、统计页传全部，数一样', () => {
+    const archived = { ...hb, is_archived: true }
+    const withAll = repayBook([buy, r1], [bank, archived])
+    const activeOnly = repayBook([buy, r1], [bank], { credits: [archived] })
+    expect(activeOnly.map((t) => [t.date, t.amount])).toEqual(withAll.map((t) => [t.date, t.amount]))
+    expect(repayBook([buy, r1], [bank])).toEqual([buy, r1]) // 不给 credits：老行为
+  })
+
+  it('助手的一次性开支、进阶分析的大额 / 每天几笔：拆开的几片按原来那一笔算', async () => {
+    const { oneoffSpends } = await import('./assistant/oneoff')
+    const { bigTickets } = await import('./more/bigticket')
+    const { perDay } = await import('./more/habits')
+    const cats = [
+      { id: 'shop', name: '购物', kind: 'expense', parent_id: null, sort: 1, is_archived: false, icon: null },
+      { id: 'clothes', name: '衣服', kind: 'expense', parent_id: 'shop', sort: 1, is_archived: false, icon: null },
+    ] as never
+    const book = repayBook([buy, r1], [bank, hb])
+    expect(book.filter((t) => t.split).length).toBe(2)
+    const one = oneoffSpends(book, cats, '2026-09-01', '2026-10-31')
+    expect(one.map((t) => [t.split?.id ?? t.id, t.amount])).toEqual([['buy', 300000]]) // 一单只出现一次，金额合起来
+    expect(bigTickets(book, '2026-09-01', '2026-10-31').map((t) => [t.id, t.amount])).toEqual([['buy', 300000]])
+    expect(perDay(book, '2026-09-10', '2026-09-10', '2026-12-09')).toBe(1)
+  })
+})

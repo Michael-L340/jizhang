@@ -39,7 +39,11 @@ export function oneoffSpends(txs: readonly Transaction[], cats: readonly Categor
   // 频次表：同一个一级里同一条备注出现几次；同一个「一级·二级」出现几次
   const noteCount = new Map<string, number>()
   const catCount = new Map<string, number>()
+  // 甲（白条支出按还款日算）开着时一笔被拆成几片（t.split 指回原来那条）：频次按原来那笔数，一单只算一次
+  const seen = new Set<string>()
   for (const t of win) {
+    if (seen.has(origId(t))) continue
+    seen.add(origId(t))
     const p = catPathOf(t, byId)
     if (!p) continue
     const n = normNote(t.note)
@@ -51,8 +55,10 @@ export function oneoffSpends(txs: readonly Transaction[], cats: readonly Categor
   const isRareAt = (t: Transaction, pid: string, cid: string, n: string): boolean => {
     const lo = addDays(t.date, -(ONEOFF_WINDOW_DAYS - 1))
     let k = 0
+    const counted = new Set<string>()
     for (const x of txs) {
-      if (!realSpend(x) || x.date < lo || x.date > t.date) continue
+      if (!realSpend(x) || x.date < lo || x.date > t.date || counted.has(origId(x))) continue
+      counted.add(origId(x))
       const q = catPathOf(x, byId)
       if (!q || q.parent.id !== pid) continue
       if (n ? normNote(x.note) === n : (q.child?.id ?? '') === cid) k++
@@ -75,5 +81,14 @@ export function oneoffSpends(txs: readonly Transaction[], cats: readonly Categor
       if (n ? (noteCount.get(`${p.parent.id}|${n}`) ?? 0) <= 1 : (catCount.get(`${p.parent.id}|${p.child?.id ?? ''}`) ?? 0) <= ONEOFF_RARE_MAX) out.push(t)
     } else if (isRareAt(t, p.parent.id, p.child?.id ?? '', n)) out.push(t)
   }
-  return out.sort((a, b) => b.amount - a.amount || (a.date < b.date ? 1 : -1))
+  // 同一单落在范围里的几片并成一条（金额加起来），不然一单在清单里出现好几次
+  const merged = new Map<string, Transaction>()
+  for (const t of out) {
+    const prev = merged.get(origId(t))
+    merged.set(origId(t), prev ? { ...prev, amount: prev.amount + t.amount } : t)
+  }
+  return [...merged.values()].sort((a, b) => b.amount - a.amount || (a.date < b.date ? 1 : -1))
 }
+
+/** 甲拆出来的几片指回原来那条（byRepay.ts 的 split），没拆的就是它自己 */
+const origId = (t: Transaction) => t.split?.id ?? t.id

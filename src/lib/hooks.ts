@@ -173,7 +173,10 @@ export function useKeyboardViewport(active: boolean): { top: number; height: num
 export function useRepayOpts(): RepayOpts | null {
   const prefs = useStore((s) => s.prefs)
   const categories = useStore((s) => s.categories)
+  const accounts = useStore((s) => s.accounts)
   const on = byRepayOn(prefs)
   const interestCat = interestCatOf(prefs, categories)
-  return useMemo(() => (on ? { interestCat } : null), [on, interestCat])
+  // 归档了的白条照样拆（不然它的单在统计页拆、在首页不拆，见 RepayOpts.credits）
+  const credits = useMemo(() => accounts.filter((a) => a.kind === 'credit'), [accounts])
+  return useMemo(() => (on ? { interestCat, credits } : null), [on, interestCat, credits])
 }

@@ -19,6 +19,11 @@ import { creditPeriods, isCredit, offsetLinkOf, repayDiffOf } from './compute'
 export interface RepayOpts {
   /** 多付（利息 / 手续费）的差额整笔算到这个分类；null = 按比例算进那几单 */
   interestCat?: string | null
+  /**
+   * 要拆的白条，含归档的（useRepayOpts 给的）。不给就从传进来的 accounts 里挑。
+   * 首页、流水、进阶分析、助手传的是没归档的账户，统计页传的是全部：不统一的话，白条一归档，几页的数就对不上（2026-12-09 审查抓到的）
+   */
+  credits?: readonly Account[]
 }
 
 /** 把 total 分按权重拆开，分到分，零头给权重最大的那几个（最大余数法），和 = total */
@@ -45,7 +50,7 @@ export function splitByWeight(total: number, weights: readonly number[]): number
  */
 export function repaySplits(book: Transaction[], accounts: Account[], opts: RepayOpts = {}): Map<string, Transaction[]> {
   const out = new Map<string, Transaction[]>()
-  const credits = accounts.filter(isCredit)
+  const credits = opts.credits ?? accounts.filter(isCredit)
   if (!credits.length) return out
   for (const acc of credits) {
     const periods = creditPeriods(book, acc)
@@ -139,7 +144,7 @@ export function repayBook(book: Transaction[], accounts: Account[], opts: RepayO
  * 流水页的小标签用：每笔还款（或「已经付过了」的标、退款）在甲下面算进了哪几单、各多少（按白条面板的分法）。
  * 只数真挪了日子的（钱比单先到、算回下单日的不算）。book 要整本。
  */
-export function repayCover(book: Transaction[], accounts: Account[]): Map<string, { order: Transaction; cents: number }[]> {
+export function repayCover(book: Transaction[], accounts: readonly Account[]): Map<string, { order: Transaction; cents: number }[]> {
   const out = new Map<string, { order: Transaction; cents: number }[]>()
   for (const acc of accounts.filter(isCredit)) {
     for (const p of creditPeriods(book, acc)) {

@@ -131,7 +131,7 @@ function settlePartsOf(v: unknown, fail: Fail): string[] | null {
   if (!Array.isArray(a)) fail(`的分期勾选不是一组「订单 id#期数」（读到 ${JSON.stringify(v)}）`)
   const arr = a as unknown[]
   for (const x of arr) {
-    const m = typeof x === 'string' ? /^(.+)#(\d{1,3})$/.exec(x) : null
+    const m = typeof x === 'string' ? /^(.+)#([1-9]\d{0,2})$/.exec(x) : null
     if (!m || !isUuid(m[1]) || Number(m[2]) < 1) fail(`的分期勾选里有「${String(x)}」，不是「订单 id#期数」`)
   }
   return arr.length ? (arr as string[]) : null

@@ -479,8 +479,19 @@ export function lastCheck(txs: Transaction[], accountId: string): string | null 
  */
 export function groupByDay(
   txs: Transaction[],
-  opts: { pool?: readonly Transaction[]; split?: ReadonlyMap<string, readonly Transaction[]> | null } = {},
-): { date: string; items: Transaction[]; expense: number; income: number }[] {
+  opts: {
+    pool?: readonly Transaction[]
+    split?: ReadonlyMap<string, readonly Transaction[]> | null
+    /**
+     * 甲开着时：按同样的筛选、搜索条件筛过的那几片（流水页算好传进来）。给了就按它们算小计，不再从 split 里取——
+     * 还款差额换成的支出带着那一单的分类，原来那条校准却会被分类筛选筛掉；挪到还款日的那几片，那天在筛选下可能一行都没有。
+     * 那种日子也要列出来（items 为空、moved 里是那几片），不然这部分钱哪个月都不算，和统计页对不上（2026-12-09 审查抓到的）。
+     */
+    pieces?: readonly Transaction[] | null
+    /** 只为 pieces 新开在这些日子上的分组（只看一个月时，别的月份的日子不开） */
+    inView?: (date: string) => boolean
+  } = {},
+): { date: string; items: Transaction[]; expense: number; income: number; moved?: Transaction[] }[] {
   const map = new Map<string, Transaction[]>()
   for (const t of txs) {
     const arr = map.get(t.date)
@@ -490,9 +501,16 @@ export function groupByDay(
   const pool = opts.pool ?? txs
   const byId = new Map(pool.map((t) => [t.id, t]))
   const sums = new Map<string, { expense: number; income: number }>()
+  const add = (day: string, p: Transaction) => {
+    const s = sums.get(day) ?? { expense: 0, income: 0 }
+    if (p.type === 'expense' || p.type === 'income') s[p.type] += p.amount
+    sums.set(day, s)
+  }
+  if (opts.pieces) for (const p of opts.pieces) add(p.date, p)
   for (const raw of pool) {
     // 甲（白条支出按还款日算）：这笔被拆成了按还款日的几片（或还款差额换成了支出），小计按那几片算（流水页「做法1」）
     const pieces = opts.split?.get(raw.id)
+    if (pieces && opts.pieces) continue
     if (pieces) {
       for (const p of pieces) {
         if (p.type !== 'expense' && p.type !== 'income') continue
@@ -509,11 +527,19 @@ export function groupByDay(
     s[t.type] += t.amount
     sums.set(day, s)
   }
-  const days = [...map.keys()].sort().reverse()
+  // 那几片里，原来那条不在当天列表里的（挪到还款日的、差额换成的支出）：流水页那天要说明一下这笔钱是哪来的
+  const moved = new Map<string, Transaction[]>()
+  for (const p of opts.pieces ?? []) {
+    if (p.type !== 'expense' && p.type !== 'income') continue
+    if (map.get(p.date)?.some((t) => t.id === p.split?.id)) continue
+    if (!map.has(p.date) && !(opts.inView?.(p.date) ?? true)) continue
+    moved.set(p.date, [...(moved.get(p.date) ?? []), p])
+  }
+  const days = [...new Set([...map.keys(), ...moved.keys()])].sort().reverse()
   return days.map((date) => {
-    const items = map.get(date)!.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+    const items = (map.get(date) ?? []).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
     const s = sums.get(date) ?? { expense: 0, income: 0 }
-    return { date, items, expense: s.expense, income: s.income }
+    return { date, items, expense: s.expense, income: s.income, moved: moved.get(date) ?? [] }
   })
 }
 
@@ -840,7 +866,8 @@ export interface PaidSlice {
 }
 
 /** 甲拆过的账本换回原始记录：每一片换成它指回的那条，同一条只留第一次出现的位置 */
-function uniqueOriginals(book: Transaction[]): Transaction[] {
+/** 甲拆出来的几片换回原来那条，同一条只留一份（没开甲的账本原样返回内容） */
+export function uniqueOriginals(book: readonly Transaction[]): Transaction[] {
   const seen = new Set<string>()
   const out: Transaction[] = []
   for (const t of book) {
@@ -922,14 +949,17 @@ export function creditPeriods(book: Transaction[], acc: Account, ignoreRepayId?:
   }
   const settledSum = (t: Transaction) => (t.settles ?? []).reduce((s, id) => s + (amountOf.get(id) ?? 0), 0)
   /**
-   * 钱不够付勾的那几单的还款（「下期再还」，或在别处把金额改小了）：勾的单**不算结清**，这笔钱先补这几单，
-   * 没补上的照旧欠着（和勾分期一样，排在最后补）。以前照样整单结清、差的那点钱凭空消失，
-   * 面板的「还差」比账户欠款少一截（2026-12-09 查出来的）。
+   * 勾的一次还清的单不算「整单结清」、而是和勾的分期一样排在最后补的还款：
+   * - 钱不够付勾的那几单（「下期再还」，或在别处把金额改小了）：以前照样整单结清、差的那点钱凭空消失，
+   *   面板的「还差」比账户欠款少一截（2026-12-09 查出来的）。现在先补这几单，没补上的照旧欠着。
+   * - 同时勾了分期的（0016 之后才有的记录）：整单结清会按全额扣这笔钱，那一单之前从池子分到的钱被挤到没勾的行上，
+   *   勾的最后一期反倒差一截（面板预填的是「还欠多少」，2026-12-09 审查抓到的）。排在最后补就不会。
+   * 只勾了一次还清的单、钱也够的老还款照旧整单结清（v1.5.14 的账一分不变）。
    */
   const shortRepay = new Set(
     txs
       .filter((t) => t.type === 'transfer' && t.to_account_id === acc.id && t.settles?.length)
-      .filter((t) => t.amount + (diffOf.get(t.id) ?? 0) < settledSum(t))
+      .filter((t) => t.settle_parts?.length || t.amount + (diffOf.get(t.id) ?? 0) < settledSum(t))
       .map((t) => t.id),
   )
   const settled = settledIds(shortRepay.size ? txs.filter((t) => !shortRepay.has(t.id)) : txs, ignoreRepayId, acc.id)
@@ -1076,7 +1106,8 @@ export function creditPeriods(book: Transaction[], acc: Account, ignoreRepayId?:
   // 必须排在最后：先给勾的那几期的话，它们从池子（或旧标余钱）里少拿的钱会顺着往后顶到没勾的期上——「没勾的一分不动」就破了。
   // 补完还剩的（多还了，或勾的那期已经被别的钱还满了）最后往前顶
   const extra: Chunk[] = []
-  partRepays.sort((a, b) => chunkCmp(chunk(a.t, 0), chunk(b.t, 0)))
+  // 先记的先补（按录入先后，不按日子：补记一笔日子更早的，不该抢走已经记过的那笔补上的期）
+  partRepays.sort((a, b) => (a.t.created_at < b.t.created_at ? -1 : a.t.created_at > b.t.created_at ? 1 : a.t.id < b.t.id ? -1 : a.t.id > b.t.id ? 1 : 0))
   for (const { t, cents, keys } of partRepays) {
     const q = [chunk(t, cents)]
     const idx = [...new Set(keys)]

@@ -133,6 +133,35 @@ describe('勾哪期就记哪期（随机乱账 400 份）', () => {
     expect(checked).toBeGreaterThan(50)
   })
 
+  it('勾了被还过一部分的一次还清单 + 分期，按面板预填的金额还：勾的全部还满，没勾的一分不动', () => {
+    // 面板预填的是「还欠多少」；以前那一单按全额整单结清，它从池子分到的钱被挤到没勾的行上（2026-12-09 审查抓到的）
+    let checked = 0
+    for (let seed = 1; seed <= 1500; seed++) {
+      const { acc, txs, today } = makeLedger(seed)
+      const b = creditBill(txs, acc, today)
+      if (unpaidOf(b) !== owedOf(txs, acc)) continue
+      const open = allRows(b).filter((x) => x.paid < x.due.amount && !x.settledBy)
+      const partial = open.find((x) => x.due.of === 1 && x.paid > 0)
+      const inst = open.filter((x) => x.due.of > 1)
+      if (!partial || !inst.length) continue
+      const picked = [partial, ...inst.slice(0, 2)]
+      const rep = repayOf(acc, picked, `w${seed}`, today)
+      const next = [...txs, rep]
+      const after = creditBill(next, acc, today)
+      const am = paidMap(after)
+      const keys = new Set(picked.map(keyOf))
+      const dueOf = new Map(allRows(b).map((x) => [keyOf(x), x.due.amount]))
+      for (const [key, p] of paidMap(b)) {
+        const now = am.get(key) ?? dueOf.get(key)!
+        if (!keys.has(key) && now !== p) expect.fail(`种子 ${seed}：没勾的 ${key} 从 ${p} 变成 ${now}`)
+        if (keys.has(key) && now !== dueOf.get(key)) expect.fail(`种子 ${seed}：勾的 ${key} 只还了 ${now}/${dueOf.get(key)}`)
+      }
+      if (unpaidOf(after) !== owedOf(next, acc)) expect.fail(`种子 ${seed}：没还的 ≠ 欠款`)
+      checked++
+    }
+    expect(checked).toBeGreaterThan(50)
+  })
+
   it('同一期被两笔还款勾了：先记的那笔给，后一笔给不了的钱往前顶，账照样对得上', () => {
     let checked = 0
     for (let seed = 1; seed <= 400; seed++) {
@@ -199,6 +228,7 @@ describe('勾选的存取', () => {
     expect(validateImport(snap({ settle_parts: [] })).transactions[0].settle_parts).toBeNull()
     expect(() => validateImport(snap({ settle_parts: [U] }))).toThrow(/订单 id#期数/)
     expect(() => validateImport(snap({ settle_parts: [`${U}#0`] }))).toThrow(/订单 id#期数/)
+    expect(() => validateImport(snap({ settle_parts: [`${U}#01`] }))).toThrow(/订单 id#期数/) // 对不上「#1」，永远是悬空的键
     expect(() => validateImport(snap({ settle_parts: ['abc#2'] }))).toThrow(/订单 id#期数/)
   })
   it('白条面板记还款、改还款都存勾的分期；从流水编辑页改这笔还款原样带回去', async () => {
