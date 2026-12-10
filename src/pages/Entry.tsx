@@ -21,7 +21,7 @@ import { fmtYuan, parseYuan } from '../lib/money'
 import { offsetLinks } from '../lib/offsetLink'
 import { useActiveAccounts, useStore } from '../lib/store'
 import { useRepayOpts } from '../lib/hooks'
-import { prepaidBlocksDelete, prepaidCards, prepaidChoices, prepaidDateProblem, prepaidIdOf } from '../lib/prepaid'
+import { closeEdits, mergeEdits, prepaidBlocksDelete, prepaidCards, prepaidChoices, prepaidDateProblem, prepaidGuard, prepaidIdOf, unmergeEdits } from '../lib/prepaid'
 import { editPathOf, panelRepayOf } from '../lib/repayLink'
 import type { Transaction, TxType } from '../types'
 
@@ -105,6 +105,7 @@ function EntryForm() {
   const addTx = useStore((s) => s.addTx)
   const editTx = useStore((s) => s.editTx)
   const removeTx = useStore((s) => s.removeTx)
+  const txBatch = useStore((s) => s.txBatch)
   const addCategory = useStore((s) => s.addCategory)
   const showToast = useStore((s) => s.showToast)
   const mode = useStore((s) => s.mode)
@@ -123,6 +124,13 @@ function EntryForm() {
   useEffect(() => {
     if (editing && panelRepayOf(editing, txs, allAccounts)) nav(editPathOf(editing, txs, allAccounts), { replace: true })
   }, [editing, txs, allAccounts, nav])
+  // 储值校准不能「再记一笔」：抄出来是一条不挂账户、也不挂储值的校准，云端会拒（审查抓到的）
+  useEffect(() => {
+    if (!editing && source && source.type === 'adjust' && source.account_id === null) {
+      useStore.getState().showToast('储值校准不能再记一笔')
+      nav(-1)
+    }
+  }, [editing, source, nav])
   const memRef = useRef<Memory>(loadLocal(MEM_KEY, DEFAULT_MEM))
   const mem = memRef.current
 
@@ -181,15 +189,17 @@ function EntryForm() {
     loadedEdit.current = source.id
     const copying = !editing
     setType(source.type)
-    setAmount(fmtYuan(Math.abs(source.amount)).replace(/,/g, '').replace(/\.00$/, ''))
-    setNeg(source.amount < 0)
+    // 储值校准：金额框填的是「校准成多少」（prepaid_face），不是差额
+    const calTo = source.type === 'adjust' && source.account_id === null && source.prepaid_face != null ? source.prepaid_face : null
+    setAmount(fmtYuan(Math.abs(calTo ?? source.amount)).replace(/,/g, '').replace(/\.00$/, ''))
+    setNeg(calTo === null && source.amount < 0)
     setDate(copying ? today() : source.date)
     setNote(source.note ?? '')
     setHidden(!copying && Boolean(source.hidden))
     setOffset(source.is_offset === true)
     // 再记一笔不带「抵哪一笔」（和不带「外面隐藏」、不带白条结清一样）：抄一笔退款多半是另一笔的退款
     setLinkId(!copying && source.is_offset === true ? offsetLinkOf(source) : null)
-    if (source.prepaid_face != null) {
+    if (source.prepaid_face != null && source.type !== 'adjust') {
       setPpOn(true)
       setFaceText(source.prepaid_face !== source.amount ? fmtYuan(source.prepaid_face).replace(/,/g, '').replace(/\.00$/, '') : '')
     }
@@ -308,7 +318,8 @@ function EntryForm() {
   // 分类选哪一边：普通收支看类型，勾了抵消看另一边。转账、校准是 null
   const catSide = categoryKindOf({ type, is_offset: offset })
   const cents = (parseYuan(amount) ?? 0) * (type === 'adjust' && neg ? -1 : 1)
-  const onCredit = type === 'expense' && accountId !== null && credits.some((c) => c.id === accountId)
+  // 扣储值不挂账户：记住的账户是白条时也不出分期
+  const onCredit = type === 'expense' && !ppUseOn && accountId !== null && credits.some((c) => c.id === accountId)
   const instN = inst === 'custom' ? Number(customInst) : Number(inst)
   const instOk = Number.isInteger(instN) && instN >= 1 && instN <= INST_MAX
   // 分期提示：每期多少、哪几个月。用一笔临时记录算，和保存后账户页看到的完全一致
@@ -370,7 +381,8 @@ function EntryForm() {
             ? (catMap.get(incomeCatId ?? '')?.name ?? '')
             : ''
   const canOffset = type === 'expense' || type === 'income'
-  const canHide = mode === 'inner' && !involvesCredit
+  // 储值校准不给（审查抓到的：编辑页漏了，滑动那条路拦着）
+  const canHide = mode === 'inner' && !involvesCredit && !(editing && editing.type === 'adjust' && editing.account_id === null && editing.settles?.length)
 
   // ---- 储值（0018，lib/prepaid.ts）----
   // 储值、扣储值、抵消、外面隐藏四样互斥（用户 2026-12-10：「这种最好不要隐藏和抵扣同时可以打开」）；白条不能做储值
@@ -379,44 +391,70 @@ function EntryForm() {
   const ppCards = useMemo(() => prepaidCards(vtxs), [vtxs])
   /** 正在改的这笔本身是储值：它已经被扣过几次 */
   const ownCard = editing ? ppCards.get(editing.id) : undefined
-  const ownUses = ownCard?.uses.length ?? 0
+  const ownPart = ownCard?.parts.find((p) => p.r.id === editing?.id)
+  /** 这笔储值已经用掉的（真扣的 + 校准净减的，到账金额口径；校准多了可以是负的） */
+  const ownUsed = ownPart ? ownPart.real + ownPart.cal : 0
+  /** 扣过或校准过（扣它的那几笔、校准会没了来源） */
+  const ownTouched = Boolean(editing && ownPart && prepaidBlocksDelete(vtxs, editing.id))
   const ppChoice = useMemo(() => (ppSide ? prepaidChoices(ppCards, ppSide, { selfId: editing?.id, keep: ppUseId }) : { open: [], closed: [] }), [ppCards, ppSide, editing, ppUseId])
   const ppCard = ppUseOn && ppUseId && ppSide ? ppCards.get(ppUseId) : undefined
   const ppUsable = ppCard && ppCard.r.type === ppSide ? ppCard : undefined
-  // 能扣多少：现在的余额，改的正是扣这一笔储值的那笔时把它自己扣的加回来
   const ppSelfUse = Boolean(editing && ppUsable?.uses.some((u) => u.tx.id === editing.id && !u.cal))
-  const ppAvail = ppUsable ? ppUsable.left + (ppSelfUse && editing ? editing.amount : 0) : 0
   const faceCents = faceText.trim() === '' ? null : parseYuan(faceText)
-  /** 这一笔扣储值折算后计多少：拿真算法算（累计四舍五入，和存完之后流水页上的数一样） */
-  const ppPreview = useMemo(() => {
+  /**
+   * 这一笔扣储值存下去之后：计多少、超出余额多少、那组还剩多少。拿真算法把整本账跑一遍
+   * （补记以前的日子、合并的两笔充值日期不同、前面有校准，只看「现在的余额」都会算错——2026-12-10 审查抓到的）
+   */
+  const ppSim = useMemo(() => {
     if (!ppUsable || cents <= 0) return null
     const id = editing?.id ?? '\u0000new'
     const draft: Transaction = { id, date, type: ppUsable.r.type, amount: cents, account_id: null, to_account_id: null, category_id: ppUsable.r.category_id, note: null, installments: null, settles: [ppUsable.r.id], hidden: null, is_offset: null, created_at: editing?.created_at ?? nowIso() }
-    const u = prepaidCards([...vtxs.filter((t) => t.id !== id), draft]).get(ppUsable.r.id)?.uses.find((x) => x.tx.id === id)
-    return u ? u.counted : null
+    const c = prepaidCards([...vtxs.filter((t) => t.id !== id), draft]).get(ppUsable.r.id)
+    const u = c?.uses.find((x) => x.tx.id === id)
+    return u && c ? { counted: u.counted, over: u.over, left: c.left } : null
   }, [ppUsable, cents, date, editing, vtxs])
   const ppName = (r: Transaction) => linkName(r)
+  // 储值余额的校准（不挂账户、挂在储值上）：账户、类型都不能改——选了账户就成了那个账户的校准，和储值脱钩（用户 2026-12-10 同意锁住）
+  const ppCalOf = editing && editing.type === 'adjust' && editing.account_id === null ? prepaidIdOf(editing, new Map(txs.map((t) => [t.id, t]))) : null
+  const ppCalCard = ppCalOf ? ppCards.get(ppCalOf) : undefined
+  /** 改储值校准时：不算这一条，那组的余额是多少（存「记的时候差了多少」用，算法不看它） */
+  /** 改储值校准：校准成的数没变就原样留着 amount；变了按真算法算那一刻差多少（只给旧版本、修改记录看） */
+  const ppCalDiff = (to: number): number => {
+    if (!editing || !ppCalOf) return 0
+    if (to === editing.prepaid_face) return editing.amount
+    const draft = { ...editing, date, prepaid_face: to }
+    const u = prepaidCards([...vtxs.filter((t) => t.id !== editing.id), draft]).get(ppCalOf)?.uses.find((x) => x.tx.id === editing.id)
+    return u ? 0 - u.delta : editing.amount
+  }
   function offOthers() {
     setOffset(false)
     setLinkId(null)
     setHidden(false)
   }
   function togglePrepaid(on: boolean) {
-    if (!on && ownUses) {
-      showToast(`这笔储值已经扣过${ownUses}次，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」`)
+    if (!on && ownTouched) {
+      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
       return
     }
     setPpOn(on)
     if (on) {
       offOthers()
+      // 从扣储值换成储值：账户回到记住的那个（复查抓到存成「不指定」的充值）
+      if (ppUseOn && accountId === null) setAccountId(mem.accountId === NO_ACCOUNT ? null : mem.accountId)
       setPpUseOn(false)
       setPpUseId(null)
     }
   }
   function togglePpUse(on: boolean) {
+    if (on && ppOn && ownTouched) {
+      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+      return
+    }
     setPpUseOn(on)
     setPpUseId(null)
     setPpPickOpen(on)
+    // 关掉扣储值：账户回到记住的那个，别默认「不指定」（不然存成一笔没账户的原价支出）
+    if (!on && accountId === null) setAccountId(mem.accountId === NO_ACCOUNT ? null : mem.accountId)
     if (on) {
       offOthers()
       setPpOn(false)
@@ -424,13 +462,20 @@ function EntryForm() {
     }
   }
   function toggleOffset(on: boolean) {
+    // 开抵消会关掉储值：扣过的储值不能关，先说清楚（不然到保存才报）
+    if (on && ppOn && ownTouched) {
+      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+      return
+    }
     setOffset(on)
     setLinkId(null)
     setAdding(false)
-    if (on) {
+    if (on && (ppOn || ppUseOn)) {
+      showToast(ppOn ? '已关闭储值' : '已关闭扣储值')
       setPpOn(false)
       setPpUseOn(false)
       setPpUseId(null)
+      if (ppUseOn && accountId === null) setAccountId(mem.accountId === NO_ACCOUNT ? null : mem.accountId)
     }
   }
 
@@ -444,6 +489,46 @@ function EntryForm() {
   // 就照原样存，不拦着——只改个备注不该被逼着重选分类
   const keepCat = !linked && linkSide !== null && linkId !== null && editing?.is_offset === true && offsetLinkOf(editing) === linkId
 
+  /** 按页面上现在填的，这一笔存下去是什么样（保存和储值总闸共用） */
+  function buildTx(): Transaction {
+    // 原来是扣储值（储值校准不算，那种 settles 原样留着）
+    const wasPpUse = editing !== null && editing.type !== 'adjust' && prepaidIdOf(editing, new Map(txs.map((t) => [t.id, t]))) !== null
+    return {
+      id: editing?.id ?? newId(),
+      date,
+      type,
+      // 储值校准：金额框是「校准成多少」，存进 prepaid_face；amount 记那时差多少（旧版本、修改记录看它）
+      amount: ppCalOf ? ppCalDiff(cents) : type === 'adjust' ? cents : Math.abs(cents),
+      // 扣储值不挂账户：钱在充值那天已经从账户里出去了
+      account_id: type === 'transfer' ? (fromId as string) : (ppUseOn && ppSide) || ppCalOf ? null : accountId,
+      to_account_id: type === 'transfer' ? toId : null,
+      // 指定了抵哪一笔：分类跟着那一笔（统计里也按它的分类算，见 compute.netBook）
+      category_id: linked ? (linked.category_id ?? (catSide === 'expense' ? childId ?? parentId : incomeCatId)) : keepCat && catProblem() ? editing!.category_id : catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
+      note: note.trim() || null,
+      // 白条「已经付过了」那种校准用这一列记第几期（compute.markOf），改它的金额、备注时原样留着
+      installments: onCredit ? instN : type === 'adjust' && editing?.type === 'adjust' && editing.account_id === accountId ? (editing.installments ?? null) : null,
+      // 结清关系在账户页那个面板里改，这一页不显示它。这里必须原样带回去——
+      // 写 null 的话，从流水点开一笔还款只改了个金额，勾过的结清就被悄悄抹掉了
+      // 抵消的话这一列存「抵的是哪一笔」（compute.offsetLinkOf）；原来是抵消、现在不是了，就清掉。
+      // 存 linkId 不存 linked：那一笔在这本账里看不见时（外页面下它藏起来了、或者被删了）linked 是空的，
+      // 只改了个备注就把指定关系抹掉不行。用户点 ✕、关抵消、换类型都会把 linkId 清成 null
+      // 扣储值存扣的是哪一笔（lib/prepaid.prepaidIdOf）；原来是扣储值、现在关掉了就清掉
+      // （抵消和扣储值互斥，开关里保证，见 toggleOffset / togglePpUse）
+      settles: offset && catSide ? (linkId ? [linkId] : null) : ppUseOn && ppSide && ppUseId ? [ppUseId] : editing?.is_offset || wasPpUse || (editing?.prepaid_face != null && editing.type !== 'adjust' && !(ppOn && ppSide)) ? null : (editing?.settles ?? null),
+      // canHide 而不是 !involvesCredit：里页面开了「外面隐藏」、切走 60 秒退回外页面再存，不能存成藏起来的
+      // 储值、扣储值和这两样互斥（开关里保证）
+      hidden: hidden && canHide ? true : null, is_offset: offset && catSide !== null ? true : null,
+      // 储值：到账金额（没填 = 和实付一样）；「不再抵扣」在扣储值的列表里长按改，这里原样带回去
+      prepaid_face: ppCalOf ? cents : ppOn && ppSide ? (faceCents ?? cents) : null,
+      prepaid_closed: ppOn && ppSide ? (editing?.prepaid_closed ?? null) : null,
+      // 不带回去的话 api 写 null，用户在白条面板定的「算本期 / 算下期」就被抹了
+      due_shift: dueShift,
+      // 还款勾了哪几期分期（0016）同样在白条面板里改，这一页原样带回去，不然从流水改个金额就把勾选抹了
+      settle_parts: editing?.settle_parts ?? null,
+      created_at: editing?.created_at ?? nowIso(),
+    }
+  }
+
   function validate(): string | null {
     if (type !== 'adjust' && cents <= 0) return '请输入金额'
     if (!linked && !keepCat) {
@@ -454,21 +539,24 @@ function EntryForm() {
     if (type === 'transfer' && fromId === toId) return '转出和转入账户不能相同'
     if (onCredit && !instOk) return `分期期数应为1–${INST_MAX}的整数`
     if (onCredit && instOk && instN > cents) return '每期金额不能少于¥0.01'
-    if (editing && ownUses && (!ppOn || type !== editing.type)) return `这笔储值已经扣过${ownUses}次，不能取消储值或改类型`
+    if (editing && ownTouched && (!ppOn || type !== editing.type)) return '这笔储值已经扣过，不能取消储值或改类型'
     if (ppOn && ppSide) {
       if (involvesCredit) return '白条不能做储值'
       if (faceText.trim() !== '' && (faceCents === null || faceCents <= 0)) return '请输入正确的到账金额'
       const face = faceCents ?? cents
       if (face < cents) return '到账不能比实付少'
-      if (ownCard && face < ownCard.used) return `已经扣掉¥${fmtYuan(ownCard.used)}，到账不能少于这个数`
       const p = editing ? prepaidDateProblem(vtxs, editing, date) : null
       if (p) return p
     }
     if (ppUseOn && ppSide) {
       if (!ppUsable) return '请选择扣哪一笔储值'
       if (date < ppUsable.r.date) return `扣储值的日子不能早于储值那天（${md(ppUsable.r.date)}）`
-      if (cents > ppAvail) return `余额不够，还差¥${fmtYuan(cents - ppAvail)}`
+      if (ppSim && ppSim.over > 0) return `余额不够，还差¥${fmtYuan(ppSim.over)}`
     }
+    if (ppCalOf && cents < 0) return '储值余额不能是负的'
+    // 总闸：整本账跑一遍（改日期、改金额、改到账、改类型会不会让别的扣费超出余额）
+    const g = prepaidGuard(txs, [...txs.filter((t) => t.id !== editing?.id), buildTx()])
+    if (g) return g
     return null
   }
 
@@ -492,41 +580,7 @@ function EntryForm() {
       return
     }
     setBusy(true)
-    // 原来是扣储值（储值校准不算，那种 settles 原样留着）
-    const wasPpUse = editing !== null && editing.type !== 'adjust' && prepaidIdOf(editing, new Map(txs.map((t) => [t.id, t]))) !== null
-    const tx: Transaction = {
-      id: editing?.id ?? newId(),
-      date,
-      type,
-      amount: type === 'adjust' ? cents : Math.abs(cents),
-      // 扣储值不挂账户：钱在充值那天已经从账户里出去了
-      account_id: type === 'transfer' ? (fromId as string) : ppUseOn && ppSide ? null : accountId,
-      to_account_id: type === 'transfer' ? toId : null,
-      // 指定了抵哪一笔：分类跟着那一笔（统计里也按它的分类算，见 compute.netBook）
-      category_id: linked ? (linked.category_id ?? (catSide === 'expense' ? childId ?? parentId : incomeCatId)) : keepCat && catProblem() ? editing!.category_id : catSide === 'expense' ? childId ?? parentId : catSide === 'income' ? incomeCatId : null,
-      note: note.trim() || null,
-      // 白条「已经付过了」那种校准用这一列记第几期（compute.markOf），改它的金额、备注时原样留着
-      installments: onCredit ? instN : type === 'adjust' && editing?.type === 'adjust' && editing.account_id === accountId ? (editing.installments ?? null) : null,
-      // 结清关系在账户页那个面板里改，这一页不显示它。这里必须原样带回去——
-      // 写 null 的话，从流水点开一笔还款只改了个金额，勾过的结清就被悄悄抹掉了
-      // 抵消的话这一列存「抵的是哪一笔」（compute.offsetLinkOf）；原来是抵消、现在不是了，就清掉。
-      // 存 linkId 不存 linked：那一笔在这本账里看不见时（外页面下它藏起来了、或者被删了）linked 是空的，
-      // 只改了个备注就把指定关系抹掉不行。用户点 ✕、关抵消、换类型都会把 linkId 清成 null
-      // 扣储值存扣的是哪一笔（lib/prepaid.prepaidIdOf）；原来是扣储值、现在关掉了就清掉
-      // （抵消和扣储值互斥，开关里保证，见 toggleOffset / togglePpUse）
-      settles: offset && catSide ? (linkId ? [linkId] : null) : ppUseOn && ppSide && ppUseId ? [ppUseId] : editing?.is_offset || wasPpUse ? null : (editing?.settles ?? null),
-      // canHide 而不是 !involvesCredit：里页面开了「外面隐藏」、切走 60 秒退回外页面再存，不能存成藏起来的
-      // 储值、扣储值和这两样互斥（开关里保证）
-      hidden: hidden && canHide ? true : null, is_offset: offset && catSide !== null ? true : null,
-      // 储值：到账金额（没填 = 和实付一样）；「不再抵扣」在扣储值的列表里长按改，这里原样带回去
-      prepaid_face: ppOn && ppSide ? (faceCents ?? cents) : null,
-      prepaid_closed: ppOn && ppSide ? (editing?.prepaid_closed ?? null) : null,
-      // 不带回去的话 api 写 null，用户在白条面板定的「算本期 / 算下期」就被抹了
-      due_shift: dueShift,
-      // 还款勾了哪几期分期（0016）同样在白条面板里改，这一页原样带回去，不然从流水改个金额就把勾选抹了
-      settle_parts: editing?.settle_parts ?? null,
-      created_at: editing?.created_at ?? nowIso(),
-    }
+    const tx = buildTx()
     const ok = editing ? await editTx(tx) : await addTx(tx)
     setBusy(false)
     if (!ok) return
@@ -534,7 +588,8 @@ function EntryForm() {
     if (type !== 'adjust') {
       const m: Memory = {
         type,
-        accountId: accountId ?? NO_ACCOUNT,
+        // 扣储值不挂账户：别把「不指定」记成下一笔的默认（审查抓到的）
+        accountId: ppUseOn && ppSide ? memRef.current.accountId : (accountId ?? NO_ACCOUNT),
         parentId: null,
         // 分类不再进记忆（折中方案），字段留着是为了旧数据能读进来不报错
         childByParent: {},
@@ -650,7 +705,7 @@ function EntryForm() {
     setPanel('keys')
   }
 
-  const typeOptions: { id: TxType; label: string }[] = [
+  const typeOptions: { id: TxType; label: string }[] = ppCalOf ? [{ id: 'adjust', label: '校准' }] : [
     { id: 'expense', label: '支出' },
     { id: 'income', label: '收入' },
     { id: 'transfer', label: '转账' },
@@ -713,7 +768,7 @@ function EntryForm() {
               {fmtDateRel(date)}
             </button>
             <span className="flex-1" />
-            {type === 'adjust' ? (
+            {type === 'adjust' && !ppCalOf ? (
               <button
                 type="button"
                 className="chip mb-1"
@@ -783,13 +838,18 @@ function EntryForm() {
                 />
               ) : null}
               {/* 扣储值：「扣自」代替账户那行（钱在充值那天已经从账户出去了） */}
-              {ppUseOn && ppSide ? (
+              {ppCalOf ? (
+                <div className="w-full flex items-center gap-3 px-3.5 py-3 border-t border-line">
+                  <span className="text-sm text-muted w-10 shrink-0">储值</span>
+                  <span className="flex-1 min-w-0 truncate">{ppCalCard ? `${ppName(ppCalCard.r)}储值` : '储值'}</span>
+                </div>
+              ) : ppUseOn && ppSide ? (
                 <Row
                   label="扣自"
                   on={false}
                   value={ppUsable ? `${ppName(ppUsable.r)} · ${md(ppUsable.r.date)}` : <span className="text-muted">哪一笔储值</span>}
                   // 改的正是扣这一笔的那笔时不写余额（余额里已经扣过它了，写出来像是还没扣），扣后余多少看底下那行
-                  right={ppUsable && !ppSelfUse ? <span className="num text-[15px] shrink-0 text-muted">余¥{fmtYuan(ppAvail)}</span> : null}
+                  right={ppUsable && !ppSelfUse ? <span className="num text-[15px] shrink-0 text-muted">余¥{fmtYuan(ppUsable.left)}</span> : null}
                   onClick={() => {
                     setPanel('keys')
                     setPpPickOpen(true)
@@ -835,7 +895,7 @@ function EntryForm() {
 
           <div className="flex items-center gap-2 px-3.5 py-2 border-t border-line">
             <span className="text-sm text-muted w-10 shrink-0">备注</span>
-            <input className="flex-1 min-w-0 bg-transparent py-1.5 outline-none" placeholder="选填" value={note} onChange={(e) => setNote(e.target.value)} onFocus={() => setPanel('keys')} />
+            <input className="flex-1 min-w-0 bg-transparent py-1.5 outline-none" placeholder={ppOn && ppSide ? '店名（选填）' : '选填'} value={note} onChange={(e) => setNote(e.target.value)} onFocus={() => setPanel('keys')} />
             {/* 「抵消」「外面隐藏」收进「⋯」；开着的在这里露一个亮着的胶囊，点它就关（用户 2026-12-01 看原型定的） */}
             {offset && canOffset ? (
               <button type="button" className="chip on shrink-0" onClick={() => toggleOffset(false)}>
@@ -914,8 +974,14 @@ function EntryForm() {
                             on={hidden}
                             label="外面隐藏"
                             onChange={(v) => {
+                              if (v && ppOn && ownTouched) {
+                                showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+                                return
+                              }
                               setHidden(v)
+                              if (v && (ppOn || ppUseOn)) showToast(ppOn ? '已关闭储值' : '已关闭扣储值')
                               if (v) {
+                                if (ppUseOn && accountId === null) setAccountId(mem.accountId === NO_ACCOUNT ? null : mem.accountId)
                                 setPpOn(false)
                                 setPpUseOn(false)
                                 setPpUseId(null)
@@ -939,13 +1005,20 @@ function EntryForm() {
         {ppOn && ppSide && faceCents !== null && faceCents > cents && cents > 0 ? (
           <div className="text-[12px] text-muted mt-1.5 px-1 num">以后每扣¥1，按¥{fmtYuan(Math.round((100 * cents) / faceCents))}计</div>
         ) : null}
-        {ppOn && ownCard ? <div className="text-[12px] text-muted mt-1.5 px-1 num">已扣¥{fmtYuan(ownCard.used)} · 余¥{fmtYuan(ownCard.left)} · 这天计¥{fmtYuan(ownCard.remain)}</div> : null}
-        {ppUsable && cents > 0 ? (
-          cents > ppAvail ? (
-            <div className="text-[12px] text-expense mt-1.5 px-1 num">余额不够，还差¥{fmtYuan(cents - ppAvail)}</div>
+        {ppOn && ownPart && ownCard ? (
+          <div className="text-[12px] text-muted mt-1.5 px-1 num">
+            已用¥{fmtYuan(Math.max(0, ownUsed))} · 余¥{fmtYuan(ownPart.left)} · 这天计¥{fmtYuan(ownPart.remain)}
+            {ownCard.parts.length > 1 ? ` · 和${ownCard.parts.length - 1}笔合并` : ''}
+          </div>
+        ) : null}
+        {ppSim ? (
+          ppUsable && date < ppUsable.r.date ? (
+            <div className="text-[12px] text-expense mt-1.5 px-1 num">扣储值的日子不能早于储值那天</div>
+          ) : ppSim.over > 0 ? (
+            <div className="text-[12px] text-expense mt-1.5 px-1 num">余额不够，还差¥{fmtYuan(ppSim.over)}</div>
           ) : (
             <div className="text-[12px] text-muted mt-1.5 px-1 num">
-              {ppPreview !== null && ppPreview !== cents ? `计¥${fmtYuan(ppPreview)} · ` : ''}扣后余¥{fmtYuan(ppAvail - cents)}
+              {ppSim.counted !== cents ? `计¥${fmtYuan(ppSim.counted)} · ` : ''}扣后余¥{fmtYuan(ppSim.left)}
             </div>
           )
         ) : null}
@@ -960,18 +1033,34 @@ function EntryForm() {
             closed={ppChoice.closed}
             chosenId={ppUseId}
             nameOf={ppName}
-            book={vtxs}
             onPick={(c) => {
               setPpUseId(c.r.id)
               setPpPickOpen(false)
             }}
             onSetClosed={async (c, closed) => {
-              const ok = await editTx({ ...c.r, prepaid_closed: closed ? true : null })
+              const ok = await txBatch(closeEdits(c, closed).map((row) => ({ op: 'edit' as const, row })))
               if (ok) showToast(closed ? `${ppName(c.r)} · 不再抵扣` : `${ppName(c.r)} · 已恢复抵扣`)
             }}
-            onCalibrate={async (c, amount) => {
-              const cal: Transaction = { id: newId(), date: today(), type: 'adjust', amount, account_id: null, to_account_id: null, category_id: null, note: null, installments: null, settles: [c.r.id], hidden: null, is_offset: null, created_at: nowIso() }
-              if (await addTx(cal)) showToast(`已校准 · 余¥${fmtYuan(c.left + amount)}`, () => void removeTx(cal.id))
+            onMerge={async (target, others) => {
+              const ok = await txBatch(mergeEdits(vtxs, target, others).map((row) => ({ op: 'edit' as const, row })))
+              if (ok) showToast(`已合并 · 余¥${fmtYuan(target.left + others.reduce((s, c) => s + c.left, 0))}`)
+            }}
+            onUnmerge={async (c) => {
+              const ok = await txBatch(unmergeEdits(c).map((row) => ({ op: 'edit' as const, row })))
+              if (ok) showToast('已取消合并')
+            }}
+            onCalibrate={async (c, target) => {
+              // 存「校准成多少」（prepaid_face，用户 2026-12-10 选的），amount 记那时差多少
+              const cal: Transaction = { id: newId(), date: today(), type: 'adjust', amount: 0, account_id: null, to_account_id: null, category_id: null, note: null, installments: null, settles: [c.r.id], hidden: null, is_offset: null, prepaid_face: target, created_at: nowIso() }
+              // 挂在组里最晚那笔上（哪笔都一样，算的时候按整组）
+              cal.settles = [c.parts[c.parts.length - 1].r.id]
+              // amount = 那一刻实际差多少（按真算法；今天之后才记的扣费不算进去）
+              const u = prepaidCards([...vtxs, cal]).get(c.r.id)?.uses.find((x) => x.tx.id === cal.id)
+              cal.amount = u ? 0 - u.delta : target - c.left
+              if (await addTx(cal))
+                showToast(`已校准 · 余¥${fmtYuan(target)}`, async () => {
+                  if (await removeTx(cal.id)) showToast('已撤销')
+                })
             }}
           />
         ) : null}

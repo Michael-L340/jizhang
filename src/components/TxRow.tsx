@@ -61,8 +61,9 @@ export function amountClass(tx: Transaction): string {
 }
 
 export function amountText(tx: Transaction): string {
-  if (tx.type === 'expense') return `-${fmtYuan(tx.amount)}`
-  if (tx.type === 'income') return `+${fmtYuan(tx.amount)}`
+  // 0 不带正负号：储值全部扣完时，充值那行留下的是 0（审查抓到「-0.00」）
+  if (tx.type === 'expense') return tx.amount === 0 ? fmtYuan(0) : `-${fmtYuan(tx.amount)}`
+  if (tx.type === 'income') return tx.amount === 0 ? fmtYuan(0) : `+${fmtYuan(tx.amount)}`
   if (tx.type === 'adjust') return fmtYuan(tx.amount, { sign: true })
   return fmtYuan(tx.amount)
 }

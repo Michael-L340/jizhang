@@ -207,7 +207,8 @@ function dueShiftOf(v: unknown, fail: Fail): number | null {
 /** 0018：储值的到账金额（整数分）。旧备份没有这一列，按 null 处理 */
 function prepaidFaceOf(v: unknown, fail: Fail): number | null {
   if (v === undefined || v === null) return null
-  if (!Number.isInteger(v) || (v as number) <= 0 || (v as number) > MAX_CENTS) fail(`的储值到账金额不对（读到 ${JSON.stringify(v)}），只能是正的整数分或留空`)
+  // 储值校准的「校准成多少」可以是 0，所以这里只要求不是负的；收支那边「≥ 实付」在 checkTransactions 里查
+  if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > MAX_CENTS) fail(`的储值金额不对（读到 ${JSON.stringify(v)}），只能是不小于 0 的整数分或留空`)
   return v as number
 }
 
@@ -448,8 +449,10 @@ function checkTransactions(tx: Transaction[], accounts: Account[], categories: C
     ids.add(t.id)
     if (t.is_offset === true && t.type !== 'expense' && t.type !== 'income') fail(`是${label}，却勾了「抵消」。只有收入和支出能抵消`)
     // tx_prepaid_face（0018）：到账不能少于实付，只给收支
-    if (t.prepaid_face != null && t.type !== 'expense' && t.type !== 'income') fail(`是${label}，却标了储值。只有收入和支出能标储值`)
-    if (t.prepaid_face != null && t.prepaid_face < t.amount) fail(`的储值到账金额 ${t.prepaid_face} 分比实付 ${t.amount} 分还少`)
+    // tx_prepaid_face（0018）：收支 = 到账金额，不能少于实付；不挂账户的校准 = 储值校准成多少
+    if (t.prepaid_face != null && t.type === 'transfer') fail('是转账，却标了储值。只有收入和支出能标储值')
+    if (t.prepaid_face != null && t.type === 'adjust' && t.account_id !== null) fail('是账户的余额校准，却带了储值金额')
+    if (t.prepaid_face != null && t.type !== 'adjust' && t.prepaid_face < t.amount) fail(`的储值到账金额 ${t.prepaid_face} 分比实付 ${t.amount} 分还少`)
 
     // tx_shape（0002 版，0018 放宽了 adjust）：每种类型该填哪几个字段，是 check 约束逐字写死的
     if (t.type === 'expense' || t.type === 'income') {

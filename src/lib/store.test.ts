@@ -2418,3 +2418,48 @@ describe('修改和删除记录', () => {
     expect(JSON.parse(ls.map.get('jz_outbox_cl_v1')!).entries).toHaveLength(1)
   })
 })
+
+// ══════════════════════════════════════════════════════════════
+// 储值总闸（2026-12-10 审查）：撤销、修改记录里的恢复、左右滑都走 addTx / editTx / removeTx，
+// 在 store 里拦一次全拦住。拦下 = 不写、不进队列、不记修改记录，弹一句话。
+// ══════════════════════════════════════════════════════════════
+describe('储值总闸', () => {
+  const card = tx('pp', { amount: 10000, prepaid_face: 10000 })
+  const used = tx('u1', { date: '2026-09-05', amount: 10000, account_id: null, settles: ['pp'] })
+  const up = tx('cal', { date: '2026-09-06', type: 'adjust', amount: 5000, prepaid_face: 5000, account_id: null, category_id: null, settles: ['pp'] })
+  const used2 = tx('u2', { date: '2026-09-07', amount: 5000, account_id: null, settles: ['pp'] })
+
+  it('删掉「多了」的校准、恢复成普通支出、删掉扣过的储值：都不写云端', async () => {
+    store.useStore.setState({ transactions: [card, used, up, used2] })
+    expect(await st().removeTx('cal')).toBe(false)
+    expect(st().toast?.msg).toMatch(/余额不够/)
+    expect(await st().editTx({ ...card, prepaid_face: null })).toBe(false)
+    expect(await st().removeTx('pp')).toBe(false)
+    expect(api.deleteTx).not.toHaveBeenCalled()
+    expect(api.updateTx).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['pp', 'u1', 'cal', 'u2'])
+  })
+
+  it('txBatch 按整组改完的样子查：中间一步单看会超也放行；整组超了一条都不写', async () => {
+    api.insertTx.mockResolvedValue(undefined)
+    api.deleteTx.mockResolvedValue(undefined)
+    store.useStore.setState({ transactions: [card, used, up, used2] })
+    const up2 = { ...up, id: 'cal2' }
+    // 先删再加：单看第一步就超了
+    expect(await st().txBatch([{ op: 'del', id: 'cal' }, { op: 'add', row: up2 }])).toBe(true)
+    expect(ids()).toContain('cal2')
+    expect(await st().txBatch([{ op: 'del', id: 'cal2' }])).toBe(false)
+    expect(ids()).toContain('cal2')
+    expect(st().change_log.length).toBe(1) // 一组记一行
+  })
+
+  it('余额够的照常写', async () => {
+    api.insertTx.mockResolvedValue(undefined)
+    api.deleteTx.mockResolvedValue(undefined)
+    store.useStore.setState({ transactions: [card] })
+    expect(await st().addTx(used)).toBe(true)
+    expect(await st().addTx(tx('u3', { date: '2026-09-08', amount: 1, account_id: null, settles: ['pp'] }))).toBe(false) // 已经扣完
+    expect(await st().removeTx('u1')).toBe(true)
+    expect(api.insertTx).toHaveBeenCalledTimes(1)
+  })
+})

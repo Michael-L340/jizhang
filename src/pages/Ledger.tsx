@@ -17,7 +17,7 @@ import { ledgerPosition } from '../lib/ledgerPosition'
 import { useAccountMap, useCategoryMap, useRecentState, useTabReset, useRepayOpts } from '../lib/hooks'
 import { outerBook, outerList } from '../lib/facade'
 import { repayCover } from '../lib/byRepay'
-import { prepaidAmounts, prepaidCards } from '../lib/prepaid'
+import { prepaidAmounts, prepaidCards, uniqueCards } from '../lib/prepaid'
 import type { Transaction } from '../types'
 import { CHILD_NONE, CREDIT_ALL, describeFilter, effectiveFilter, filterFromQuery, isFiltered, matchesFilter, NO_FILTER, type LedgerFilter } from '../lib/filter'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
@@ -226,12 +226,14 @@ export function Ledger() {
   /** 储值相关的那几行：显示折算后的金额、第二行写扣的哪笔储值、小标签 */
   const ppView = useMemo(() => {
     const m = new Map<string, { tx: Transaction; sub?: string; tag?: string }>()
-    const nameOf = (r: Transaction) => r.note || describeTx(r, accMap, catMap).title
-    for (const c of ppCards.values()) {
-      m.set(c.r.id, { tx: { ...c.r, amount: c.remain }, tag: '储值' })
+    // 和扣储值列表一个叫法：备注，没备注就是分类名（二级）
+    const nameOf = (r: Transaction) => r.note || (r.category_id ? catMap.get(r.category_id)?.name : undefined) || '储值'
+    for (const c of uniqueCards(ppCards)) {
+      for (const p of c.parts) m.set(p.r.id, { tx: { ...p.r, amount: p.remain }, tag: '储值' })
       for (const u of c.uses) {
         const sub = `${u.cal ? '' : '扣 '}${nameOf(c.r)}储值`
-        if (u.cal) m.set(u.tx.id, { tx: u.tx, sub, tag: `计¥${fmtYuan(u.counted)}` })
+        // 校准只改储值余额、不算收支：行上写那时实际差了多少，小标签写校准成多少
+        if (u.cal) m.set(u.tx.id, { tx: { ...u.tx, amount: -u.delta }, sub, tag: u.tx.prepaid_face != null ? `校准为¥${fmtYuan(u.tx.prepaid_face)}` : undefined })
         else m.set(u.tx.id, { tx: { ...u.tx, amount: u.counted }, sub, tag: u.over > 0 ? `超出余额¥${fmtYuan(u.over)}` : u.counted !== u.tx.amount ? `原价¥${fmtYuan(u.tx.amount)}` : undefined })
       }
     }

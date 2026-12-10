@@ -38,7 +38,10 @@ export function TxSwipe({ tx, children }: Props) {
   async function run(action: SwipeAction) {
     const st = useStore.getState()
     if (action === 'edit') nav(editPathOf(tx, st.transactions, st.accounts))
-    else if (action === 'duplicate') nav(`/add?copy=${tx.id}`)
+    else if (action === 'duplicate') {
+      if (tx.type === 'adjust' && tx.account_id === null) showToast('储值校准不能再记一笔')
+      else nav(`/add?copy=${tx.id}`)
+    }
     else if (action === 'date') setDateOpen(true)
     else if (action === 'delete') {
       const blocked = prepaidBlocksDelete(st.transactions, tx.id)

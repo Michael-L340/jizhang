@@ -41,18 +41,31 @@ export function TxDetails({ tx, txs, accounts, accMap, catMap, byRepay, onOpen }
   const rid = prepaidIdOf(tx, byId)
   if (tx.prepaid_face != null || rid) {
     const cards = prepaidCards(book)
-    const own = cards.get(tx.id)
-    if (own) {
-      head.push(`${tx.type === 'income' ? '收到' : '实付'}¥${fmtYuan(own.paid)}${own.face !== own.paid ? ` · 到账¥${fmtYuan(own.face)}` : ''} · 余¥${fmtYuan(own.left)}`)
-      for (const u of own.uses)
-        lines.push(u.cal ? { to: u.tx, left: `${md(u.tx.date)} 校准`, right: `${u.delta > 0 ? '扣' : '退'}¥${fmtYuan(Math.abs(u.delta))}` } : { to: u.tx, left: `${md(u.tx.date)} ${name(u.tx)}`, right: `扣¥${fmtYuan(u.tx.amount)}` })
+    const own = tx.prepaid_face != null ? cards.get(tx.id) : undefined
+    const part = own?.parts.find((p) => p.r.id === tx.id)
+    if (own && part) {
+      head.push(`${tx.type === 'income' ? '收到' : '实付'}¥${fmtYuan(part.paid)}${part.face !== part.paid ? ` · 到账¥${fmtYuan(part.face)}` : ''} · 余¥${fmtYuan(part.left)}`)
+      if (own.parts.length > 1) {
+        head.push(`和${own.parts.length - 1}笔合并 · 共余¥${fmtYuan(own.left)} · 先扣充值早的`)
+        for (const p of own.parts) if (p !== part) lines.push({ to: p.r, left: `合并 ${name(p.r)} · ${md(p.r.date)}`, right: `余¥${fmtYuan(p.left)}` })
+      }
+      for (const u of own.uses) {
+        const hit = u.parts.find((x) => x.r.id === tx.id)
+        if (!hit) continue
+        lines.push(u.cal ? { to: u.tx, left: `${md(u.tx.date)} 校准`, right: `${hit.face > 0 ? '减' : '加'}¥${fmtYuan(Math.abs(hit.face))}` } : { to: u.tx, left: `${md(u.tx.date)} ${name(u.tx)}`, right: `扣¥${fmtYuan(hit.face)}` })
+      }
     }
     const c = rid ? cards.get(rid) : undefined
     const u = c?.uses.find((x) => x.tx.id === tx.id)
     if (c && u) {
-      const ratio = c.face !== c.paid ? `（按${fmtYuan(c.paid)}/${fmtYuan(c.face)}）` : ''
-      head.push(u.cal ? `余额${u.delta > 0 ? '少了' : '多了'}¥${fmtYuan(Math.abs(u.delta))} · 计¥${fmtYuan(u.counted)}${ratio}` : `原价¥${fmtYuan(tx.amount)} · 计¥${fmtYuan(u.counted)}${ratio}`)
-      lines.push({ to: c.r, left: `${u.cal ? '校准' : '扣自'} ${name(c.r)} · ${md(c.r.date)}`, right: `余¥${fmtYuan(c.left)}` })
+      if (u.cal) head.push(`${tx.prepaid_face != null ? `校准为¥${fmtYuan(tx.prepaid_face)} · ` : ''}${u.delta > 0 ? `少了¥${fmtYuan(u.delta)}` : u.delta < 0 ? `多了¥${fmtYuan(-u.delta)}` : '无差额'} · 只改余额，不算收支`)
+      else head.push(`原价¥${fmtYuan(tx.amount)} · 计¥${fmtYuan(u.counted)}${u.over > 0 ? ` · 超出余额¥${fmtYuan(u.over)}按原价` : ''}`)
+      for (const h of u.parts) {
+        const p = c.parts.find((x) => x.r.id === h.r.id)!
+        const ratio = !u.cal && p.face !== p.paid ? `（按${fmtYuan(p.paid)}/${fmtYuan(p.face)}）` : ''
+        lines.push({ to: h.r, left: `${u.cal ? '校准' : '扣自'} ${name(h.r)} · ${md(h.r.date)}`, right: u.cal ? `${h.face > 0 ? '减' : '加'}¥${fmtYuan(Math.abs(h.face))}` : `¥${fmtYuan(h.face)}${ratio ? ` 计¥${fmtYuan(h.counted)}` : ''}` })
+      }
+      if (!u.parts.length) lines.push({ to: c.r, left: `${u.cal ? '校准' : '扣自'} ${name(c.r)} · ${md(c.r.date)}`, right: `余¥${fmtYuan(c.left)}` })
     }
   }
 

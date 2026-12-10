@@ -15,6 +15,7 @@ import { PRICE_PREF, pricePref, prefRow } from './prefs'
 import { INNER_TTL_MS, type Mode } from './facade'
 import { currentOf, nowOf, overflow, restorePlan, revertedBy, sameRow } from './changeLog'
 import { newId } from './id'
+import { prepaidGuard } from './prepaid'
 
 // 账本快照存 IndexedDB、待传队列存 localStorage，存哪、怎么兜底都在 cache.ts；这里只管内容。
 interface Cache extends Snapshot {
@@ -157,9 +158,10 @@ export interface State extends Snapshot {
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
 
-  addTx: (t: Transaction) => Promise<boolean>
-  editTx: (t: Transaction) => Promise<boolean>
-  removeTx: (id: string) => Promise<boolean>
+  /** opts.checked 只给 txBatch / restoreChange 内部用：整组已经过了储值总闸，这一步不再单看 */
+  addTx: (t: Transaction, opts?: WriteOpts) => Promise<boolean>
+  editTx: (t: Transaction, opts?: WriteOpts) => Promise<boolean>
+  removeTx: (id: string, opts?: WriteOpts) => Promise<boolean>
 
   addCategory: (kind: CatKind, parentId: string | null, name: string) => Promise<Category | null>
   updateCategory: (id: string, patch: Partial<Pick<Category, 'name' | 'icon' | 'sort' | 'is_archived' | 'note' | 'parent_id'>>) => Promise<boolean>
@@ -191,6 +193,11 @@ export interface State extends Snapshot {
    * 不包的话，每次 editTx / removeTx / removeMeterReading 各记一行；新加的不记。
    */
   changeGroup: <T>(fn: () => Promise<T>) => Promise<T>
+  /**
+   * 几条流水一起写、记成修改记录的一行，储值总闸按整组改完的样子查一次（合并、取消合并、不再抵扣、恢复修改记录）。
+   * 拦下了一条都不写；写的时候有一条失败就停，返回 false。
+   */
+  txBatch: (ops: readonly TxOp[]) => Promise<boolean>
   /** 把这一行恢复成改之前的样子；成功后这一行删掉，提示条上能撤销 */
   restoreChange: (id: string) => Promise<boolean>
   /** 合并导入：同 id 覆盖，不删任何东西 */
@@ -880,6 +887,42 @@ let toastSeq = 0
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let unsubAuth: (() => void) | null = null
 
+/**
+ * 整组已经查过储值总闸（txBatch / restoreChange 内部那几步）：中间那几步不再一条条查，不然合并这种几条一起改的，写到一半会被误拦。
+ * 按调用带着走、不用全局计数：全局计数在一组等网络的那几秒里，别的写入也会跟着跳过总闸（复查抓到的）。
+ */
+export interface WriteOpts {
+  checked?: boolean
+}
+
+export type TxOp = { op: 'add' | 'edit'; row: Transaction } | { op: 'del'; id: string }
+/** 把几条改动叠到账本上（总闸看整组改完的样子用） */
+export function applyTxOps(xs: readonly Transaction[], ops: readonly TxOp[]): Transaction[] {
+  let out = [...xs]
+  for (const o of ops) {
+    if (o.op === 'del') out = out.filter((x) => x.id !== o.id)
+    else out = [...out.filter((x) => x.id !== o.row.id), o.row]
+  }
+  return out
+}
+
+/** 修改记录恢复计划里流水那几步 */
+function txOpsOf(ops: ReturnType<typeof restorePlan>['ops']): TxOp[] {
+  return ops.filter((o) => o.table === 'transactions').map((o) => (o.op === 'del' ? { op: 'del' as const, id: o.id } : { op: o.op === 'add' ? ('add' as const) : ('edit' as const), row: o.row as Transaction }))
+}
+
+/**
+ * 储值的总闸（lib/prepaid.prepaidGuard）：新记、编辑、删除、撤销、修改记录里的恢复都走这三个动作，在这里拦一次全拦住。
+ * 不通就弹一句话、不写（返回 true = 拦下了）。
+ */
+function blockedByPrepaid(get: () => { transactions: Transaction[]; showToast: (m: string) => void }, change: (xs: Transaction[]) => Transaction[], opts?: WriteOpts): boolean {
+  if (opts?.checked) return false
+  const before = get().transactions
+  const why = prepaidGuard(before, change(before))
+  if (why) get().showToast(why)
+  return why !== null
+}
+
 export const useStore = create<State>((set, get) => ({
   accounts: [],
   categories: [],
@@ -1197,7 +1240,8 @@ export const useStore = create<State>((set, get) => ({
    * 直接发的话：update / delete 命中 0 行不报错，当成功，但队列里的旧版本还在，
    * 下次同步「队列在最上面」把界面打回旧值，补传再把旧值写进云端——改动丢了、删掉的复活。
    */
-  async addTx(t) {
+  async addTx(t, opts) {
+    if (blockedByPrepaid(get, (xs) => [t, ...xs.filter((x) => x.id !== t.id)], opts)) return false
     noteChange('transactions', t.id, t)
     if (outboxTx.has(t.id)) return queueWrite(t.id, t, (s) => ({ transactions: [t, ...s.transactions.filter((x) => x.id !== t.id)] }))
     pendingTx.set(t.id, t)
@@ -1233,7 +1277,8 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async editTx(t) {
+  async editTx(t, opts) {
+    if (blockedByPrepaid(get, (xs) => xs.map((x) => (x.id === t.id ? t : x)), opts)) return false
     noteChange('transactions', t.id, t)
     if (outboxTx.has(t.id)) return queueWrite(t.id, t, (s) => ({ transactions: s.transactions.map((x) => (x.id === t.id ? t : x)) }))
     const before = get().transactions.find((x) => x.id === t.id)
@@ -1264,7 +1309,8 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async removeTx(id) {
+  async removeTx(id, opts) {
+    if (blockedByPrepaid(get, (xs) => xs.filter((x) => x.id !== id), opts)) return false
     noteChange('transactions', id, null)
     if (outboxTx.has(id)) return queueWrite(id, DELETED, (s) => ({ transactions: s.transactions.filter((x) => x.id !== id) }))
     const row = get().transactions.find((x) => x.id === id)
@@ -1409,18 +1455,44 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  async txBatch(ops) {
+    if (blockedByPrepaid(get, (xs) => applyTxOps(xs, ops))) return false
+    const C = { checked: true }
+    return get().changeGroup(async () => {
+      const done: TxOp[] = [] // 写成了的那几步反过来怎么做
+      for (const o of ops) {
+        const was = get().transactions.find((x) => x.id === (o.op === 'del' ? o.id : o.row.id))
+        const ok = o.op === 'del' ? await get().removeTx(o.id, C) : o.op === 'add' ? await get().addTx(o.row, C) : await get().editTx(o.row, C)
+        if (!ok) {
+          // 中途被云端拒了：前面写成了的撤回去，别留下一半（比如合并只改了头、校准还没换算，余额被吞）
+          for (const u of done.reverse()) {
+            if (u.op === 'del') await get().removeTx(u.id, C)
+            else if (u.op === 'add') await get().addTx(u.row, C)
+            else await get().editTx(u.row, C)
+          }
+          return false
+        }
+        if (o.op !== 'del') done.push(was ? { op: 'edit', row: was } : { op: 'del', id: o.row.id })
+        else if (was) done.push({ op: 'add', row: was })
+      }
+      return true
+    })
+  },
+
   async restoreChange(id) {
     const st = get()
     const e = st.change_log.find((x) => x.id === id)
     if (!e) return false
     const { ops, undo } = restorePlan(e, currentOf(st.transactions, st.meter_readings))
+    if (blockedByPrepaid(get, (xs) => applyTxOps(xs, txOpsOf(ops)))) return false
     let ok = true
+    const C = { checked: true }
     muted++
     try {
       for (const o of ops) {
         if (o.table === 'transactions') {
-          if (o.op === 'del') ok = (await get().removeTx(o.id)) && ok
-          else ok = (await (o.op === 'add' ? get().addTx(o.row as Transaction) : get().editTx(o.row as Transaction))) && ok
+          if (o.op === 'del') ok = (await get().removeTx(o.id, C)) && ok
+          else ok = (await (o.op === 'add' ? get().addTx(o.row as Transaction, C) : get().editTx(o.row as Transaction, C))) && ok
         } else if (o.op === 'del') ok = (await get().removeMeterReading(o.id)) && ok
         else ok = (await get().addMeterReading(o.row as MeterReading)) && ok
       }
@@ -1433,11 +1505,13 @@ export const useStore = create<State>((set, get) => ({
     get().showToast(e.kind === 'delete' ? '已恢复' : '已改回', async () => {
       const back = { id: newId(), at: nowIso(), kind: e.kind, items: undo } as ChangeEntry
       const plan = restorePlan(back, currentOf(get().transactions, get().meter_readings))
+      if (blockedByPrepaid(get, (xs) => applyTxOps(xs, txOpsOf(plan.ops)))) return
+      const C = { checked: true }
       await get().changeGroup(async () => {
         for (const o of plan.ops) {
           if (o.table === 'transactions') {
-            if (o.op === 'del') await get().removeTx(o.id)
-            else await (o.op === 'add' ? get().addTx(o.row as Transaction) : get().editTx(o.row as Transaction))
+            if (o.op === 'del') await get().removeTx(o.id, C)
+            else await (o.op === 'add' ? get().addTx(o.row as Transaction, C) : get().editTx(o.row as Transaction, C))
           } else if (o.op === 'del') await get().removeMeterReading(o.id)
           else await get().addMeterReading(o.row as MeterReading)
         }

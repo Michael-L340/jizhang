@@ -438,6 +438,11 @@ describe('导入时数据库自己的防线', () => {
     await adj([rid])
     await expect(adj(null)).rejects.toThrow(/tx_shape/)
     await expect(adj([])).rejects.toThrow(/tx_shape/)
+    // 储值校准存「校准成多少」：可以是 0，不能是负的
+    const cal = (face: string) => db.query('insert into transactions (date,type,amount,account_id,settles,prepaid_face) values ($1,$2,$3,$4,$5,$6)', ['2026-12-03', 'adjust', '-96.00', null, [rid], face])
+    await cal('80.00')
+    await cal('0.00')
+    await expect(cal('-1.00')).rejects.toThrow(/tx_prepaid_face/)
   })
 
   it('转账两边是同一个账户会被 check 约束拒绝', async () => {
@@ -559,7 +564,7 @@ function legalBackup(): RawFile {
       t(16, { account_id: A.jd, amount: 2080, due_shift: 0, note: '定了算本期（0015）' }),
       t(17, { amount: 30000, prepaid_face: 33500, note: '储值：充 300 送 35（0018）' }),
       t(18, { account_id: null, amount: 2000, settles: [uid(117)], note: '扣储值：不挂账户，settles 指那笔储值' }),
-      t(19, { type: 'adjust', category_id: null, account_id: null, amount: -400, settles: [uid(117)], note: '储值校准：不挂账户的 adjust（0018 放宽 tx_shape）' }),
+      t(19, { type: 'adjust', category_id: null, account_id: null, amount: -400, settles: [uid(117)], prepaid_face: 31100, note: '储值校准：不挂账户的 adjust（0018 放宽 tx_shape），prepaid_face = 校准成多少' }),
       t(20, { type: 'income', category_id: C.otherI, amount: 120000, prepaid_face: 120000, prepaid_closed: true, note: '收入储值、不再抵扣' }),
     ],
     // 0010：一条迁移出来的（记在 2000-01-01）、一条人做的；负数、正数各一
