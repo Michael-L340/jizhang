@@ -119,7 +119,7 @@ export function ChangeLog() {
                   const changes = before && now ? txChanges(before, now, names, mode) : []
                   return (
                     <div key={it.id} className="border-t border-line">
-                      <TxRow tx={row} accounts={accMap} categories={catMap} showDate={names.date(row.date)} />
+                      <TxRow tx={row} accounts={accMap} categories={catMap} showDate={names.date(row.date)} noEntered />
                       {!before ? (
                         <div className="px-4 pb-2.5 -mt-1 text-[11px] text-muted">本次新增，改回时删除</div>
                       ) : changes.length ? (

@@ -22,6 +22,8 @@ interface Props {
   repayTag?: string
   /** 点那个小标签（还款那笔：跳到下单那天） */
   onRepayTag?: () => void
+  /** 不显示右下角的录入时间（修改记录页：卡片顶上已经写了修改时间，两个时间放一起容易看混） */
+  noEntered?: boolean
 }
 
 export function describeTx(tx: Transaction, accounts: Map<string, Account>, categories: Map<string, Category>) {
@@ -63,7 +65,7 @@ export function amountText(tx: Transaction): string {
   return fmtYuan(tx.amount)
 }
 
-export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin, repayTag, onRepayTag }: Props) {
+export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin, repayTag, onRepayTag, noEntered }: Props) {
   const d = describeTx(tx, accounts, categories)
   const muted = tx.type === 'adjust' && tx.amount === 0
   return (
@@ -126,7 +128,7 @@ export function TxRow({ tx, accounts, categories, onClick, showDate, origin, tak
         <span className={`block num text-[15px] font-medium ${amountClass(tx)}`}>{amountText(tx)}</span>
         {/* created_at 是录入时刻，改一笔不会刷新它（updateTx 显式排除了这一列）。
             同一天只显示时分，跨天补记的才带上月日。 */}
-        <span className="block num text-[10px] text-muted leading-tight">{enteredLabel(tx.created_at, tx.date)}</span>
+        {noEntered ? null : <span className="block num text-[10px] text-muted leading-tight">{enteredLabel(tx.created_at, tx.date)}</span>}
       </span>
     </button>
   )
