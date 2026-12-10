@@ -120,6 +120,8 @@ const FIELDS: [keyof Transaction, string][] = [
   ['settle_parts', '勾选'],
   ['due_shift', '账期'],
   ['hidden', '外面隐藏'],
+  ['prepaid_face', '储值'],
+  ['prepaid_closed', '不再抵扣'],
 ]
 
 export interface FieldChange {
@@ -150,10 +152,11 @@ export function txChanges(
     if (seen.has(label)) continue
     seen.add(label)
     const show = (v: unknown): string => {
-      if (v === null || v === '' || v === false) return k === 'hidden' || k === 'is_offset' ? '关' : k === 'due_shift' ? '本期' : '无'
+      if (v === null || v === '' || v === false) return k === 'hidden' || k === 'is_offset' || k === 'prepaid_closed' ? '关' : k === 'due_shift' ? '本期' : '无'
       if (v === true) return '开'
       switch (k) {
         case 'amount':
+        case 'prepaid_face':
           return names.yuan(v as number)
         case 'date':
           return names.date(v as string)

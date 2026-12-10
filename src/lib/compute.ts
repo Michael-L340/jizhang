@@ -490,6 +490,8 @@ export function groupByDay(
     pieces?: readonly Transaction[] | null
     /** 只为 pieces 新开在这些日子上的分组（只看一个月时，别的月份的日子不开） */
     inView?: (date: string) => boolean
+    /** 储值（lib/prepaid.prepaidAmounts）：这几笔在小计里按折算后的算，日子不变 */
+    prepaid?: ReadonlyMap<string, { type: 'expense' | 'income'; amount: number }> | null
   } = {},
 ): { date: string; items: Transaction[]; expense: number; income: number; moved?: Transaction[] }[] {
   const map = new Map<string, Transaction[]>()
@@ -509,6 +511,13 @@ export function groupByDay(
   if (opts.pieces) for (const p of opts.pieces) add(p.date, p)
   for (const raw of pool) {
     // 甲（白条支出按还款日算）：这笔被拆成了按还款日的几片（或还款差额换成了支出），小计按那几片算（流水页「做法1」）
+    const pp = opts.prepaid?.get(raw.id)
+    if (pp) {
+      const s = sums.get(raw.date) ?? { expense: 0, income: 0 }
+      s[pp.type] += pp.amount
+      sums.set(raw.date, s)
+      continue
+    }
     const pieces = opts.split?.get(raw.id)
     if (pieces && opts.pieces) continue
     if (pieces) {

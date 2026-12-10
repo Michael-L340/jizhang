@@ -1,3 +1,4 @@
+import { isPrepaidRelated, prepaidBlocksDelete, prepaidDateProblem } from '../lib/prepaid'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DatePicker } from './DatePicker'
@@ -40,6 +41,11 @@ export function TxSwipe({ tx, children }: Props) {
     else if (action === 'duplicate') nav(`/add?copy=${tx.id}`)
     else if (action === 'date') setDateOpen(true)
     else if (action === 'delete') {
+      const blocked = prepaidBlocksDelete(st.transactions, tx.id)
+      if (blocked) {
+        showToast(blocked)
+        return
+      }
       // 不弹确认框，靠撤销兜底：撤销 = 原样再记一笔（同一个 id，云端已删就是干净的插入；没网时队列里的「删」被「加」覆盖）
       // 白条还款挂着的差额校准一起删、一起撤销（留着就成了一条没头没尾的校准，去抵别的单）
       const diffs = repayDiffsOf(tx, st.transactions, st.accounts)
@@ -57,6 +63,10 @@ export function TxSwipe({ tx, children }: Props) {
       // 只有里页面、且不涉及白条（白条不参与里外）才切换；外页面根本走不到这里（effectiveSwipe 已换成 none）
       const credit = new Set(accounts.filter((a) => a.kind === 'credit').map((a) => a.id))
       const touchesCredit = (tx.account_id !== null && credit.has(tx.account_id)) || (tx.to_account_id !== null && credit.has(tx.to_account_id))
+      if (!tx.hidden && isPrepaidRelated(tx, new Map(st.transactions.map((t) => [t.id, t])))) {
+        showToast('储值相关的记录不能隐藏')
+        return
+      }
       if (mode === 'inner' && !touchesCredit) await editTx({ ...tx, hidden: tx.hidden ? null : true })
     }
   }
@@ -66,6 +76,11 @@ export function TxSwipe({ tx, children }: Props) {
     const st = useStore.getState()
     const repay = panelRepayOf(tx, st.transactions, st.accounts)
     const group = repay ? [repay, ...repayDiffsOf(repay, st.transactions, st.accounts)] : [tx]
+    const pp = prepaidDateProblem(st.transactions, tx, d)
+    if (pp) {
+      showToast(pp)
+      return
+    }
     // 一条失败也接着挪别的（失败的那条 store 会回滚并提示），不然还款挪了、差额留在旧日子
     await st.changeGroup(async () => {
       for (const t of group) if (t.date !== d) await editTx({ ...t, date: d })

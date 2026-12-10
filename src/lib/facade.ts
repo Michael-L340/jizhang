@@ -18,6 +18,7 @@
 // 白条不参与（用户 2026-09-07 定）：欠款金额两边一样，它的真实校准照旧算、照旧列。
 import { isCredit, netBook } from './compute'
 import { repayBook, type RepayOpts } from './byRepay'
+import { prepaidBook } from './prepaid'
 import type { Account, FacadeAdjust, Transaction } from '../types'
 import { balances } from './compute'
 
@@ -97,7 +98,11 @@ export function outerList(txs: Transaction[], accounts: Account[], mode: Mode): 
 export function outerBook(txs: Transaction[], accounts: Account[], fadj: FacadeAdjust[], mode: Mode, byRepay: RepayOpts | null = null): Transaction[] {
   // 两种模式都换成「抵消」后的统计口径（compute.netFlow）：余额不变，收入支出不再各自虚高
   // 开了甲（设置 → 参数「白条支出按还款日算」）再把白条支出按还款日拆开：余额照样不变（lib/byRepay.ts）
-  const net = (x: Transaction[]) => (byRepay ? repayBook(netBook(x), accounts, byRepay) : netBook(x))
+  // 储值（lib/prepaid.ts）：储值那天只留没扣掉的，扣储值按比例折算到扣的那天；余额照样不变。储值不能用白条付，和甲互不相干
+  const net = (x: Transaction[]) => {
+    const n = prepaidBook(netBook(x))
+    return byRepay ? repayBook(n, accounts, byRepay) : n
+  }
   if (mode === 'inner') return net(txs)
   const base = net(stripForOuter(txs, accounts))
   return fadj.length ? [...base, ...fadj.map(facadeAsTx)] : base

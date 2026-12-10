@@ -20,10 +20,12 @@ interface TxRow {
   is_offset: boolean | null
   due_shift: number | null
   settle_parts: string[] | null
+  prepaid_face: number | string | null
+  prepaid_closed: boolean | null
   created_at: string
 }
 
-const TX_COLS = 'id,date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,created_at'
+const TX_COLS = 'id,date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,prepaid_face,prepaid_closed,created_at'
 const ACC_COLS = 'id,name,kind,sort,is_archived,repay_day,facade_offset,defer_after_repay'
 const CAT_COLS = 'id,kind,parent_id,name,icon,sort,is_archived,note'
 /** 0010：外页面校准记录。cents 在库里就是整数「分」（bigint），不过元↔分换算 */
@@ -65,7 +67,7 @@ const PF_COLS = 'id,key,value,updated_at'
 const CL_COLS = 'id,at,kind,items'
 
 function rowToTx(r: TxRow): Transaction {
-  return { ...r, amount: centsFromDb(r.amount), note: r.note ?? null, account_id: r.account_id ?? null, to_account_id: r.to_account_id ?? null, category_id: r.category_id ?? null, installments: r.installments ?? null, settles: r.settles ?? null, hidden: r.hidden ?? null, is_offset: r.is_offset ?? null, due_shift: r.due_shift ?? null, settle_parts: r.settle_parts ?? null }
+  return { ...r, amount: centsFromDb(r.amount), note: r.note ?? null, account_id: r.account_id ?? null, to_account_id: r.to_account_id ?? null, category_id: r.category_id ?? null, installments: r.installments ?? null, settles: r.settles ?? null, hidden: r.hidden ?? null, is_offset: r.is_offset ?? null, due_shift: r.due_shift ?? null, settle_parts: r.settle_parts ?? null, prepaid_face: r.prepaid_face == null ? null : centsFromDb(r.prepaid_face), prepaid_closed: r.prepaid_closed ?? null }
 }
 
 function txToRow(t: Transaction): TxRow {
@@ -84,6 +86,8 @@ function txToRow(t: Transaction): TxRow {
     is_offset: t.is_offset ?? null,
     due_shift: t.due_shift ?? null,
     settle_parts: t.settle_parts ?? null,
+    prepaid_face: t.prepaid_face == null ? null : centsToDb(t.prepaid_face),
+    prepaid_closed: t.prepaid_closed ?? null,
     created_at: t.created_at,
   }
 }

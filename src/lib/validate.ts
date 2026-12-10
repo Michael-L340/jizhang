@@ -204,6 +204,19 @@ function dueShiftOf(v: unknown, fail: Fail): number | null {
   return v as number
 }
 
+/** 0018：储值的到账金额（整数分）。旧备份没有这一列，按 null 处理 */
+function prepaidFaceOf(v: unknown, fail: Fail): number | null {
+  if (v === undefined || v === null) return null
+  if (!Number.isInteger(v) || (v as number) <= 0 || (v as number) > MAX_CENTS) fail(`的储值到账金额不对（读到 ${JSON.stringify(v)}），只能是正的整数分或留空`)
+  return v as number
+}
+
+function prepaidClosedOf(v: unknown, fail: Fail): boolean | null {
+  if (v === undefined || v === null) return null
+  if (typeof v !== 'boolean') fail(`的「不再抵扣」不对（读到 ${JSON.stringify(v)}），只能是 true、false 或留空`)
+  return v as boolean
+}
+
 function offsetOf(v: unknown, fail: Fail): boolean | null {
   if (v === undefined || v === null) return null
   if (typeof v !== 'boolean') fail(`的「抵消」不对（读到 ${JSON.stringify(v)}），只能是 true、false 或留空`)
@@ -277,6 +290,8 @@ function readTransaction(v: unknown, i: number): Transaction {
     is_offset: offsetOf(r.is_offset, fail),
     due_shift: dueShiftOf(r.due_shift, fail),
     settle_parts: settlePartsOf(r.settle_parts, fail),
+    prepaid_face: prepaidFaceOf(r.prepaid_face, fail),
+    prepaid_closed: prepaidClosedOf(r.prepaid_closed, fail),
     created_at: r.created_at as string,
   }
 }
@@ -432,8 +447,11 @@ function checkTransactions(tx: Transaction[], accounts: Account[], categories: C
     if (ids.has(t.id)) fail(`的 id 和前面某一条流水重复了（${t.id}）`)
     ids.add(t.id)
     if (t.is_offset === true && t.type !== 'expense' && t.type !== 'income') fail(`是${label}，却勾了「抵消」。只有收入和支出能抵消`)
+    // tx_prepaid_face（0018）：到账不能少于实付，只给收支
+    if (t.prepaid_face != null && t.type !== 'expense' && t.type !== 'income') fail(`是${label}，却标了储值。只有收入和支出能标储值`)
+    if (t.prepaid_face != null && t.prepaid_face < t.amount) fail(`的储值到账金额 ${t.prepaid_face} 分比实付 ${t.amount} 分还少`)
 
-    // tx_shape（0002 版）：每种类型该填哪几个字段，是 check 约束逐字写死的
+    // tx_shape（0002 版，0018 放宽了 adjust）：每种类型该填哪几个字段，是 check 约束逐字写死的
     if (t.type === 'expense' || t.type === 'income') {
       if (t.category_id === null) fail(`是${label}，但没有分类。${label}必须有分类`)
       if (t.to_account_id !== null) fail(`是${label}，却填了转入账户。只有转账才有转入账户`)
@@ -445,7 +463,8 @@ function checkTransactions(tx: Transaction[], accounts: Account[], categories: C
       if (t.account_id === t.to_account_id) fail('是转账，转出和转入却是同一个账户')
       if (t.amount <= 0) fail(`是转账，金额却是 ${t.amount} 分，必须大于 0`)
     } else {
-      if (t.account_id === null) fail('是余额校准，但没有账户。校准就是把某个账户改成实际余额，不能不指定账户')
+      // 0018：储值余额的校准不挂账户，挂在那笔储值上（settles）
+      if (t.account_id === null && !t.settles?.length) fail('是余额校准，但没有账户。校准就是把某个账户改成实际余额，不能不指定账户')
       if (t.category_id !== null) fail('是余额校准，却填了分类')
       if (t.to_account_id !== null) fail('是余额校准，却填了转入账户')
     }

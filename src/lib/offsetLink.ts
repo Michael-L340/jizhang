@@ -38,7 +38,8 @@ export function offsetCandidates(
   side: 'expense' | 'income',
   opts: { catIds: ReadonlySet<string> | null; query: string; names: SearchNames; selfId?: string },
 ): Transaction[] {
-  const pool = list.filter((t) => t.type === side && t.is_offset !== true && t.id !== opts.selfId)
+  // 储值和扣储值不能被抵（用户 2026-12-10：两样别同时开）。扣储值 = 不挂账户、settles 指着别的记录的收支
+  const pool = list.filter((t) => t.type === side && t.is_offset !== true && t.id !== opts.selfId && t.prepaid_face == null && !(t.account_id === null && t.settles?.length))
   const q = opts.query.trim()
   const hit = q ? searchTx(pool, q, opts.names) : opts.catIds ? pool.filter((t) => t.category_id !== null && opts.catIds!.has(t.category_id)) : pool
   return [...hit].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.created_at < b.created_at ? 1 : -1))

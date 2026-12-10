@@ -17,6 +17,7 @@ import { ledgerPosition } from '../lib/ledgerPosition'
 import { useAccountMap, useCategoryMap, useRecentState, useTabReset, useRepayOpts } from '../lib/hooks'
 import { outerBook, outerList } from '../lib/facade'
 import { repayCover } from '../lib/byRepay'
+import { prepaidAmounts, prepaidCards } from '../lib/prepaid'
 import type { Transaction } from '../types'
 import { CHILD_NONE, CREDIT_ALL, describeFilter, effectiveFilter, filterFromQuery, isFiltered, matchesFilter, NO_FILTER, type LedgerFilter } from '../lib/filter'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
@@ -200,7 +201,8 @@ export function Ledger() {
       const o = pieces[0].split!
       if (o.type !== 'expense' || o.is_offset) continue
       const moved = pieces.reduce((x, p) => x + (p.date !== o.date ? p.amount : 0), 0)
-      if (moved) tags.set(id, { text: `已按还款日计 ¥${fmtYuan(moved)}` })
+      // 行里放不下金额（用户 2026-12-10：被截成「已按还款…」），金额在编辑页「详情」里看
+      if (moved) tags.set(id, { text: '按还款日' })
     }
     for (const [src, arr] of repayCover(otxs, byRepay.credits ?? accounts)) {
       const sum = arr.reduce((x, a) => x + a.cents, 0)
@@ -218,9 +220,26 @@ export function Ledger() {
     const hit = searching ? new Set(searchTx(vtxs, q, names).map((t) => t.id)) : null
     return otxs.filter((p) => p.split && (!hit || hit.has(p.split.id)) && matchesFilter({ ...p, amount: Math.abs(p.split.amount) }, eff, rootOf, creditIds))
   }, [splitMap, otxs, searching, vtxs, q, names, eff, rootOf, creditIds])
+  // 储值（lib/prepaid.ts）：按这本账整本算（扣它的那几笔被筛掉了，折算照旧）
+  const ppCards = useMemo(() => prepaidCards(vtxs), [vtxs])
+  const ppAmounts = useMemo(() => (ppCards.size ? prepaidAmounts(ppCards) : null), [ppCards])
+  /** 储值相关的那几行：显示折算后的金额、第二行写扣的哪笔储值、小标签 */
+  const ppView = useMemo(() => {
+    const m = new Map<string, { tx: Transaction; sub?: string; tag?: string }>()
+    const nameOf = (r: Transaction) => r.note || describeTx(r, accMap, catMap).title
+    for (const c of ppCards.values()) {
+      m.set(c.r.id, { tx: { ...c.r, amount: c.remain }, tag: '储值' })
+      for (const u of c.uses) {
+        const sub = `${u.cal ? '' : '扣 '}${nameOf(c.r)}储值`
+        if (u.cal) m.set(u.tx.id, { tx: u.tx, sub, tag: `计¥${fmtYuan(u.counted)}` })
+        else m.set(u.tx.id, { tx: { ...u.tx, amount: u.counted }, sub, tag: u.over > 0 ? `超出余额¥${fmtYuan(u.over)}` : u.counted !== u.tx.amount ? `原价¥${fmtYuan(u.tx.amount)}` : undefined })
+      }
+    }
+    return m
+  }, [ppCards, accMap, catMap])
   const groups = useMemo(
-    () => groupByDay(list, { pool, split: splitMap, pieces: piecePool, inView: (d) => searching || all || d.slice(0, 7) === ym }),
-    [list, pool, splitMap, piecePool, searching, all, ym],
+    () => groupByDay(list, { pool, split: splitMap, pieces: piecePool, prepaid: ppAmounts, inView: (d) => searching || all || d.slice(0, 7) === ym }),
+    [list, pool, splitMap, piecePool, ppAmounts, searching, all, ym],
   )
   // 抵消抵的是哪一笔、哪一笔被抵了多少：按这本账整本算（不按筛选后的 list），筛掉了那一笔标签照样在
   const links = useMemo(() => offsetLinks(vtxs), [vtxs])
@@ -486,7 +505,8 @@ export function Ledger() {
               {g.items.map((t) => (
                 <TxSwipe key={t.id} tx={t}>
                   <TxRow
-                    tx={t}
+                    tx={ppView.get(t.id)?.tx ?? t}
+                    sub={ppView.get(t.id)?.sub}
                     accounts={accMap}
                     categories={catMap}
                     onClick={() => nav(editPathOf(t, txs, allAccounts))}
@@ -496,7 +516,7 @@ export function Ledger() {
                       const o = links.originOf.get(t.id)
                       if (o) gotoDay(o.date)
                     }}
-                    repayTag={repayTags.get(t.id)?.text}
+                    repayTag={repayTags.get(t.id)?.text ?? ppView.get(t.id)?.tag}
                     onRepayTag={repayTags.get(t.id)?.goto ? () => gotoDay(repayTags.get(t.id)!.goto!) : undefined}
                   />
                 </TxSwipe>

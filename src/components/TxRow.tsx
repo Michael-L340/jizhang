@@ -24,6 +24,8 @@ interface Props {
   onRepayTag?: () => void
   /** 不显示右下角的录入时间（修改记录页：卡片顶上已经写了修改时间，两个时间放一起容易看混） */
   noEntered?: boolean
+  /** 代替第二行的账户名（扣储值那笔不挂账户，写「扣 海底捞储值」） */
+  sub?: string
 }
 
 export function describeTx(tx: Transaction, accounts: Map<string, Account>, categories: Map<string, Category>) {
@@ -65,7 +67,7 @@ export function amountText(tx: Transaction): string {
   return fmtYuan(tx.amount)
 }
 
-export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin, repayTag, onRepayTag, noEntered }: Props) {
+export function TxRow({ tx, accounts, categories, onClick, showDate, origin, taken, onOrigin, repayTag, onRepayTag, noEntered, sub }: Props) {
   const d = describeTx(tx, accounts, categories)
   const muted = tx.type === 'adjust' && tx.amount === 0
   return (
@@ -120,7 +122,7 @@ export function TxRow({ tx, accounts, categories, onClick, showDate, origin, tak
             </span>
           ) : null}
           {showDate ? `${showDate} · ` : ''}
-          {d.sub}
+          {sub ?? d.sub}
           {tx.note ? ` · ${tx.note}` : ''}
         </span>
       </span>

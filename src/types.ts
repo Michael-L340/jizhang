@@ -92,6 +92,13 @@ export interface Transaction {
    * 一次还清的单照旧走 settles。null / 没有 = 没指名（这一版之前的还款都是），照旧往前顶。
    */
   settle_parts?: string[] | null
+  /**
+   * 0018：储值的到账金额（分，含赠送；充 300 送 35 = 33500）。非空 = 这一笔是储值，之后同一边的收支可以扣它（lib/prepaid.ts）。
+   * 可选字段：**编辑页改这一笔要原样带回去**，漏带 api 就写 null，储值就没了。
+   */
+  prepaid_face?: number | null
+  /** 0018：储值「不再抵扣」：扣储值的列表里不再列它，已经扣过的照算 */
+  prepaid_closed?: boolean | null
   created_at: string // ISO
   /**
    * 内部用，**不存库**：compute.netBook 把「指定了抵哪一笔」的抵消挪到那一笔的日子和分类上时，

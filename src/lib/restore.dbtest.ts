@@ -27,6 +27,7 @@ import mig0014 from '../../supabase/migrations/0014_prefs.sql?raw'
 import mig0015 from '../../supabase/migrations/0015_due_shift.sql?raw'
 import mig0016 from '../../supabase/migrations/0016_settle_parts.sql?raw'
 import mig0017 from '../../supabase/migrations/0017_change_log.sql?raw'
+import mig0018 from '../../supabase/migrations/0018_prepaid.sql?raw'
 import migrateSql from '../../scripts/migrate-facade.sql?raw'
 import type { Account, Snapshot, Transaction } from '../types'
 import { migrateFacade } from './facade'
@@ -62,6 +63,7 @@ async function freshDb(): Promise<PGlite> {
   await db.exec(mig0015)
   await db.exec(mig0016)
   await db.exec(mig0017)
+  await db.exec(mig0018)
   return db
 }
 
@@ -89,9 +91,10 @@ async function exportBackup(db: PGlite): Promise<Snap> {
   return {
     accounts: await q(db, 'select id,name,kind,sort,is_archived,repay_day,facade_offset,defer_after_repay from accounts'),
     categories: await q(db, 'select id,kind,parent_id,name,icon,sort,is_archived,note from categories'),
-    transactions: (await q(db, 'select id,date::text as date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,created_at from transactions')).map((t) => ({
+    transactions: (await q(db, 'select id,date::text as date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,prepaid_face,prepaid_closed,created_at from transactions')).map((t) => ({
       ...t,
       amount: centsFromDb(t.amount as string),
+      prepaid_face: t.prepaid_face == null ? null : centsFromDb(t.prepaid_face as string),
     })),
     // 0010：cents 在库里就是整数分，不换算。bigint 从驱动出来可能是 BigInt，统一收成 number（api.ts 的 rowToFa 同样）
     facade_adjusts: (await q(db, 'select id,account_id,date::text as date,cents,created_at from facade_adjusts')).map((f) => ({ ...f, cents: Number(f.cents) })),
@@ -162,9 +165,9 @@ async function importRefs(db: PGlite, snap: Snap): Promise<void> {
 
 async function insertTx(db: PGlite, t: Row): Promise<void> {
   await db.query(
-    `insert into transactions (id,date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-     on conflict (id) do update set date=excluded.date,type=excluded.type,amount=excluded.amount,account_id=excluded.account_id,to_account_id=excluded.to_account_id,category_id=excluded.category_id,note=excluded.note,installments=excluded.installments,settles=excluded.settles,hidden=excluded.hidden,is_offset=excluded.is_offset,due_shift=excluded.due_shift,settle_parts=excluded.settle_parts`,
-    [t.id, t.date, t.type, centsToDb(t.amount as number), t.account_id, t.to_account_id, t.category_id, t.note, t.installments ?? null, t.settles ?? null, t.hidden ?? null, t.is_offset ?? null, t.due_shift ?? null, t.settle_parts ?? null, t.created_at],
+    `insert into transactions (id,date,type,amount,account_id,to_account_id,category_id,note,installments,settles,hidden,is_offset,due_shift,settle_parts,prepaid_face,prepaid_closed,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+     on conflict (id) do update set date=excluded.date,type=excluded.type,amount=excluded.amount,account_id=excluded.account_id,to_account_id=excluded.to_account_id,category_id=excluded.category_id,note=excluded.note,installments=excluded.installments,settles=excluded.settles,hidden=excluded.hidden,is_offset=excluded.is_offset,due_shift=excluded.due_shift,settle_parts=excluded.settle_parts,prepaid_face=excluded.prepaid_face,prepaid_closed=excluded.prepaid_closed`,
+    [t.id, t.date, t.type, centsToDb(t.amount as number), t.account_id, t.to_account_id, t.category_id, t.note, t.installments ?? null, t.settles ?? null, t.hidden ?? null, t.is_offset ?? null, t.due_shift ?? null, t.settle_parts ?? null, t.prepaid_face == null ? null : centsToDb(t.prepaid_face as number), t.prepaid_closed ?? null, t.created_at],
   )
 }
 
@@ -418,6 +421,25 @@ describe('导入时数据库自己的防线', () => {
     await expect(ins(-1)).rejects.toThrow(/tx_due_shift_range/)
   })
 
+  it('0018：储值到账不能少于实付、只给收支；不挂账户的校准必须挂在储值上', async () => {
+    const db = await freshDb()
+    const wx = (await q(db, "select id from accounts where name='微信'"))[0].id
+    const food = (await q(db, "select id from categories where kind='expense' limit 1"))[0].id
+    const ins = (amount: string, face: string | null) =>
+      db.query('insert into transactions (date,type,amount,account_id,category_id,prepaid_face) values ($1,$2,$3,$4,$5,$6) returning id', ['2026-12-01', 'expense', amount, wx, food, face])
+    await ins('300.00', '335.00')
+    await ins('300.00', '300.00')
+    await expect(ins('300.00', '299.99')).rejects.toThrow(/tx_prepaid_face/)
+    await expect(
+      db.query('insert into transactions (date,type,amount,account_id,to_account_id,prepaid_face) values ($1,$2,$3,$4,$5,$6)', ['2026-12-01', 'adjust', '1.00', wx, null, '1.00']),
+    ).rejects.toThrow(/tx_prepaid_face/)
+    const rid = ((await ins('100.00', null)) as { rows: { id: string }[] }).rows[0].id
+    const adj = (settles: string[] | null) => db.query('insert into transactions (date,type,amount,account_id,settles) values ($1,$2,$3,$4,$5)', ['2026-12-02', 'adjust', '-4.00', null, settles])
+    await adj([rid])
+    await expect(adj(null)).rejects.toThrow(/tx_shape/)
+    await expect(adj([])).rejects.toThrow(/tx_shape/)
+  })
+
   it('转账两边是同一个账户会被 check 约束拒绝', async () => {
     const db = await freshDb()
     const wx = (await q(db, "select id from accounts where name='微信'"))[0].id
@@ -535,6 +557,10 @@ function legalBackup(): RawFile {
       t(14, { type: 'transfer', category_id: null, account_id: A.boc, to_account_id: A.jd, amount: 40000, settle_parts: [`${uid(113)}#2`, `${uid(113)}#3`], note: '还白条，勾了第 2、3 期（0016）' }),
       t(15, { type: 'adjust', category_id: null, account_id: A.jd, amount: 500, settles: [uid(114)], note: '还款差额：挂在那笔还款上的校准（settles 存还款 id）' }),
       t(16, { account_id: A.jd, amount: 2080, due_shift: 0, note: '定了算本期（0015）' }),
+      t(17, { amount: 30000, prepaid_face: 33500, note: '储值：充 300 送 35（0018）' }),
+      t(18, { account_id: null, amount: 2000, settles: [uid(117)], note: '扣储值：不挂账户，settles 指那笔储值' }),
+      t(19, { type: 'adjust', category_id: null, account_id: null, amount: -400, settles: [uid(117)], note: '储值校准：不挂账户的 adjust（0018 放宽 tx_shape）' }),
+      t(20, { type: 'income', category_id: C.otherI, amount: 120000, prepaid_face: 120000, prepaid_closed: true, note: '收入储值、不再抵扣' }),
     ],
     // 0010：一条迁移出来的（记在 2000-01-01）、一条人做的；负数、正数各一
     facade_adjusts: [
@@ -711,7 +737,7 @@ describe('落地前校验：凡是通过的都能真的导进去', () => {
 
     expect(await count(db, 'accounts')).toBe(4)
     expect(await count(db, 'categories')).toBe(8)
-    expect(await count(db, 'transactions')).toBe(16)
+    expect(await count(db, 'transactions')).toBe(20)
     expect(await count(db, 'facade_adjusts')).toBe(2)
     expect(await count(db, 'meter_readings')).toBe(3)
     expect(await count(db, 'prefs')).toBe(3)
