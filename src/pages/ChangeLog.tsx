@@ -62,7 +62,7 @@ export function ChangeLog() {
         <button type="button" className="text-brand-ink text-sm -ml-1 px-1 py-1 w-20 text-left" onClick={() => nav(-1)}>
           ‹ 设置
         </button>
-        <span className="text-lg font-bold">修改和删除记录</span>
+        <span className="text-lg font-bold">操作记录</span>
         <span className="w-20 flex justify-end">
           <AssistantButton />
         </span>
@@ -70,7 +70,7 @@ export function ChangeLog() {
 
       <div className="flex items-center gap-1.5 text-[11px] text-muted px-1 mb-1.5 tracking-wide">
         最近{SHOW}次
-        <HelpTip title="修改和删除记录">
+        <HelpTip title="操作记录">
           <p>保留最近{SHOW}次修改和删除，两台手机共用。</p>
           <p>「恢复」把删除的记录放回原处；「改回」把修改过的记录改回修改前。恢复后可在提示条上撤销。</p>
         </HelpTip>
