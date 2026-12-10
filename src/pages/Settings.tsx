@@ -335,7 +335,7 @@ export function Settings() {
         {/* 设置 → 参数（2026-11-09，用户看效果图选「甲 · 单独一页」：以后参数会越来越多，设置页只多这一行）。和里外页面无关，两边一样 */}
         <Item icon="🎚️" label="参数" hint={prefsChanged ? `已修改${prefsChanged}项` : '全部默认'} onClick={() => nav('/params')} />
         {/* 修改和删除记录（0017，用户 2026-12-10）：最近二十次，能恢复 / 改回 */}
-        <Item icon="🕘" label="操作记录" hint="最近20次，可恢复" onClick={() => nav('/changes')} />
+        <Item icon="🕘" label="修改记录" hint="最近20次，可恢复" onClick={() => nav('/changes')} />
       </Group>
 
       <Group title="备份与恢复">

@@ -152,7 +152,7 @@ const router = createHashRouter([
           { path: 'categories', element: page('分类管理', <Categories />) },
           { path: 'power', element: page('用电记录', <Power />) },
           { path: 'params', element: page('参数', <Params />) },
-          { path: 'changes', element: page('操作记录', <ChangeLog />) },
+          { path: 'changes', element: page('修改记录', <ChangeLog />) },
         ],
       },
       { path: 'add', element: page('记一笔', <Entry />) },
