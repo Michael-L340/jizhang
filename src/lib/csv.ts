@@ -1,5 +1,5 @@
 // 导出 / 导入。导出优先走系统分享（iOS 主屏 App 里 <a download> 不可靠）。
-import type { Account, Category, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
+import type { Account, Category, ChangeEntry, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
 import { migrateFacade } from './facade'
 import { fmtYuan } from './money'
 import { TX_TYPE_LABEL } from '../types'
@@ -73,6 +73,8 @@ export interface ExportFile {
   meter_notes?: MeterNote[]
   /** 0014：设置 → 参数。0014 之前导出的没有，按空的收。CSV 不带它 */
   prefs?: Pref[]
+  /** 0017：修改和删除记录。0017 之前导出的没有，按空的收。CSV 不带它 */
+  change_log?: ChangeEntry[]
 }
 
 /** meta 不传就不写同步标记（给测试和老调用方留的口子） */
@@ -89,6 +91,7 @@ export function buildJson(snap: Snapshot, meta?: { synced: boolean; lastSync: st
     meter_readings: snap.meter_readings,
     meter_notes: snap.meter_notes,
     prefs: snap.prefs,
+    change_log: snap.change_log,
   }
   return JSON.stringify(file, null, 2)
 }
@@ -114,6 +117,7 @@ export function parseImport(text: string): Snapshot {
   if (obj.meter_readings !== undefined && !Array.isArray(obj.meter_readings)) throw new Error('不是本应用导出的 JSON 文件')
   if (obj.meter_notes !== undefined && !Array.isArray(obj.meter_notes)) throw new Error('不是本应用导出的 JSON 文件')
   if (obj.prefs !== undefined && !Array.isArray(obj.prefs)) throw new Error('不是本应用导出的 JSON 文件')
+  if (obj.change_log !== undefined && !Array.isArray(obj.change_log)) throw new Error('不是本应用导出的 JSON 文件')
   const snap = validateImport({
     accounts: obj.accounts,
     categories: obj.categories,
@@ -122,6 +126,7 @@ export function parseImport(text: string): Snapshot {
     meter_readings: obj.meter_readings ?? [],
     meter_notes: obj.meter_notes ?? [],
     prefs: obj.prefs ?? [],
+    change_log: obj.change_log ?? [],
   })
   // 老文件按老偏移量换算出外页面校准记录，否则整库恢复完外页面就不修饰了（露馅）。
   // 换算出来的 id 由来源 id 推出，和一次性 SQL 迁移写进云端的是同一批，合并导入不会翻倍。

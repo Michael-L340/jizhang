@@ -9,6 +9,7 @@ import { ledgerPosition } from './lib/ledgerPosition'
 import { Accounts } from './pages/Accounts'
 import { Categories } from './pages/Categories'
 import { Params } from './pages/Params'
+import { ChangeLog } from './pages/ChangeLog'
 import { Power } from './pages/Power'
 import { Entry } from './pages/Entry'
 import { Home } from './pages/Home'
@@ -151,6 +152,7 @@ const router = createHashRouter([
           { path: 'categories', element: page('分类管理', <Categories />) },
           { path: 'power', element: page('用电记录', <Power />) },
           { path: 'params', element: page('参数', <Params />) },
+          { path: 'changes', element: page('修改和删除记录', <ChangeLog />) },
         ],
       },
       { path: 'add', element: page('记一笔', <Entry />) },

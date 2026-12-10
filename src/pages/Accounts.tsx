@@ -553,7 +553,9 @@ export function Accounts() {
     if (marks.length) {
       setBusy(true)
       let ok = true
-      for (const m of marks) ok = (await removeTx(m.id)) && ok
+      await useStore.getState().changeGroup(async () => {
+        for (const m of marks) ok = (await removeTx(m.id)) && ok
+      })
       setBusy(false)
       // 回到待还的那一期重新勾上（本期的才勾：和打开面板时默认只勾本期一样），金额跟着勾选走
       if (ok && r.state !== 'upcoming' && samePanel(credit.id)) {
@@ -574,8 +576,11 @@ export function Accounts() {
     }
     const diffs = diffsOf(t.id, credit)
     setBusy(true)
-    const ok = await removeTx(t.id)
-    for (const d of ok ? diffs : []) await removeTx(d.id)
+    const ok = await useStore.getState().changeGroup(async () => {
+      const done = await removeTx(t.id)
+      for (const d of done ? diffs : []) await removeTx(d.id)
+      return done
+    })
     setBusy(false)
     if (!ok) return
     showToast(t.type === 'adjust' ? '已撤销「已经付过了」，此单恢复为待还' : `已删除${mmdd(t.date)}的还款¥${fmtYuan(t.amount)}，此单恢复为待还`, async () => {
@@ -615,8 +620,11 @@ export function Accounts() {
     // 挂在它上面的差额校准一起删：留着就成了一条没头没尾的校准
     const diffs = creditTarget2 ? diffsOf(t.id, creditTarget2) : []
     setBusy(true)
-    const ok = await removeTx(t.id)
-    for (const d of ok ? diffs : []) await removeTx(d.id)
+    const ok = await useStore.getState().changeGroup(async () => {
+      const done = await removeTx(t.id)
+      for (const d of done ? diffs : []) await removeTx(d.id)
+      return done
+    })
     setBusy(false)
     if (!ok) return
     setCreditTarget2(null)
@@ -642,16 +650,20 @@ export function Accounts() {
         settles: settlesOfPicked(),
         settle_parts: partsOfPicked(),
       }
-      const ok = await editTx(next)
-      if (ok) {
-        // 差额校准跟着改：要的话改第一条（没有就加一条），多的删掉；不要了就全删
-        const old = diffsOf(editingRepay.id, credit)
-        if (coverAll) {
-          if (old[0]) await editTx({ ...old[0], amount: -repayDelta, note: diffNote(-repayDelta), settles: diffSettles(editingRepay.id) })
-          else await addTx(diffTx(credit, editingRepay.id, -repayDelta, editingRepay.date))
+      // 还款和它的差额校准在修改和删除记录里算一次（改回时一起回去）
+      const ok = await useStore.getState().changeGroup(async () => {
+        const done = await editTx(next)
+        if (done) {
+          // 差额校准跟着改：要的话改第一条（没有就加一条），多的删掉；不要了就全删
+          const old = diffsOf(editingRepay.id, credit)
+          if (coverAll) {
+            if (old[0]) await editTx({ ...old[0], amount: -repayDelta, note: diffNote(-repayDelta), settles: diffSettles(editingRepay.id) })
+            else await addTx(diffTx(credit, editingRepay.id, -repayDelta, editingRepay.date))
+          }
+          for (const d of coverAll ? old.slice(1) : old) await removeTx(d.id)
         }
-        for (const d of coverAll ? old.slice(1) : old) await removeTx(d.id)
-      }
+        return done
+      })
       setBusy(false)
       if (!ok) return
       setCreditTarget2(null)

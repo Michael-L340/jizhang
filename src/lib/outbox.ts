@@ -10,7 +10,7 @@
 // 断网时先记一笔再改两次再删掉，队列里始终只有这一个 id 的一条，补传时按最终状态
 // upsert 或 delete 即可，不用回放顺序，重复执行也不会出错（两个操作都是幂等的）。
 
-import type { MeterNote, MeterReading, Pref, Transaction } from '../types'
+import type { ChangeEntry, MeterNote, MeterReading, Pref, Transaction } from '../types'
 import { DELETED, type Pending } from './pending'
 
 export type Outbox = Pending<Transaction>
@@ -46,6 +46,17 @@ export function unpackMnOutbox(raw: unknown): Pending<MeterNote> {
 /** 设置 → 参数的队列（0014），规矩同上 */
 export function unpackPfOutbox(raw: unknown): Pending<Pref> {
   return unpackWith(raw, isPfLike)
+}
+
+/** 修改和删除记录的队列（0017），规矩同上 */
+export function unpackClOutbox(raw: unknown): Pending<ChangeEntry> {
+  return unpackWith(raw, isClLike)
+}
+
+function isClLike(v: unknown): v is ChangeEntry {
+  if (typeof v !== 'object' || v === null) return false
+  const e = v as Partial<ChangeEntry>
+  return typeof e.id === 'string' && typeof e.at === 'string' && (e.kind === 'edit' || e.kind === 'delete') && Array.isArray(e.items) && e.items.length > 0
 }
 
 function unpackWith<T extends { id: string }>(raw: unknown, ok: (v: unknown) => v is T): Pending<T> {

@@ -32,6 +32,9 @@ const api = vi.hoisted(() => ({
   savePref: vi.fn(),
   deletePref: vi.fn(),
   upsertPrefs: vi.fn(),
+  saveChangeEntry: vi.fn(),
+  deleteChangeEntry: vi.fn(),
+  upsertChangeLog: vi.fn(),
   importAll: vi.fn(),
   wipeAll: vi.fn(),
   fetchBackupStatus: vi.fn(),
@@ -204,7 +207,7 @@ function cat(id: string, over: Partial<Category> = {}): Category {
 }
 
 function snap(transactions: Transaction[] = [], categories: Category[] = []): Snapshot {
-  return { accounts: [], categories, transactions, facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [] }
+  return { accounts: [], categories, transactions, facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
 }
 
 function fa(id: string, cents = -800000): FacadeAdjust {
@@ -415,7 +418,7 @@ describe('S2 本机缓存（账本在 IndexedDB）', () => {
     st().showToast('随便一句')
     st().persist()
     await flushed()
-    expect(Object.keys(await cached()).sort()).toEqual(['accounts', 'at', 'categories', 'facade_adjusts', 'meter_notes', 'meter_readings', 'prefs', 'transactions'])
+    expect(Object.keys(await cached()).sort()).toEqual(['accounts', 'at', 'categories', 'change_log', 'facade_adjusts', 'meter_notes', 'meter_readings', 'prefs', 'transactions'])
   })
 
   it('缓存占用按 UTF-16 算：(键长 + 值长) × 2', async () => {
@@ -843,7 +846,7 @@ describe('同步失败留痕', () => {
 //   恢复是唯一会主动删数据的路径，顺序错一步就是删了没导回来。
 // ══════════════════════════════════════════════════════════════
 describe('导入与整库恢复', () => {
-  const snapshot: Snapshot = { accounts: [], categories: [], transactions: [tx('t1')] , facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [] }
+  const snapshot: Snapshot = { accounts: [], categories: [], transactions: [tx('t1')] , facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
 
   it('整库恢复必须先清空再导入，最后把界面拉到云端', async () => {
     const order: string[] = []
@@ -2297,5 +2300,121 @@ describe('设置 → 参数', () => {
       expect(api.savePref).not.toHaveBeenCalled()
       expect(st().prefs).toEqual([])
     })
+  })
+})
+
+// ══════════════════════════════════════════════════════════════
+// 设置 → 修改和删除记录（0017，用户 2026-12-10：「修改也计入，修改+删除，二十个」）
+// ══════════════════════════════════════════════════════════════
+describe('修改和删除记录', () => {
+  const log = () => st().change_log
+
+  it('删一笔：记一行「删除」，存着删之前的原样；恢复 = 原样加回去，这一行没了', async () => {
+    // 变异：removeTx 不叫 noteChange → 没有这一行，红；restoreChange 不加回去 → ids 里没有，红
+    const a = tx('a', { note: '拉面' })
+    store.useStore.setState({ transactions: [a] })
+    expect(await st().removeTx('a')).toBe(true)
+    expect(log()).toHaveLength(1)
+    expect(log()[0]).toMatchObject({ kind: 'delete', items: [{ table: 'transactions', id: 'a', before: a }] })
+    expect(api.saveChangeEntry).toHaveBeenCalledTimes(1)
+    expect(await st().restoreChange(log()[0].id)).toBe(true)
+    expect(st().transactions).toEqual([a])
+    expect(log()).toEqual([])
+    // 恢复本身不再记一行
+    expect(api.saveChangeEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('改一笔：记一行「修改」；改回 = 改之前的样子', async () => {
+    const a = tx('a', { amount: 2500 })
+    store.useStore.setState({ transactions: [a] })
+    await st().editTx({ ...a, amount: 3000 })
+    expect(log()).toHaveLength(1)
+    expect(log()[0]).toMatchObject({ kind: 'edit', items: [{ id: 'a', before: a }] })
+    await st().restoreChange(log()[0].id)
+    expect(st().transactions[0].amount).toBe(2500)
+    expect(log()).toEqual([])
+  })
+
+  it('点了提示条上的撤销（原样加回去 / 改回去）：那一行删掉，撤销本身也不记', async () => {
+    // 变异：去掉 revertedBy 那一步 → 撤销删除后还留着一行（不列，但再改这一笔时会冒出来），红
+    const a = tx('a')
+    store.useStore.setState({ transactions: [a] })
+    await st().removeTx('a')
+    await st().addTx(a)
+    expect(log()).toEqual([])
+    await st().editTx({ ...a, note: '改了' })
+    await st().editTx(a)
+    expect(log()).toEqual([])
+  })
+
+  it('新加的不记；刚记的两分钟内删掉（记完点撤销）也不记，过了两分钟再删就记', async () => {
+    // 变异：去掉 justAdded 那一条 → 记完撤销也多出一行「删除」，红
+    await st().addTx(tx('a'))
+    expect(log()).toEqual([])
+    await st().removeTx('a')
+    expect(log()).toEqual([])
+    await st().addTx(tx('b'))
+    await vi.advanceTimersByTimeAsync(121_000)
+    await st().removeTx('b')
+    expect(log()).toHaveLength(1)
+  })
+
+  it('changeGroup 里的几下记成一行（还款和差额一起删）；恢复时一起回来', async () => {
+    // 变异：changeGroup 不收、照旧一下一行 → 两行，红
+    const r = tx('r', { type: 'transfer', category_id: null, to_account_id: 'jd' })
+    const d = tx('d', { type: 'adjust', category_id: null, account_id: 'jd', settles: ['r'] })
+    store.useStore.setState({ transactions: [r, d] })
+    await st().changeGroup(async () => {
+      await st().removeTx('r')
+      await st().removeTx('d')
+    })
+    expect(log()).toHaveLength(1)
+    expect(log()[0].kind).toBe('delete')
+    expect(log()[0].items.map((it) => it.id)).toEqual(['r', 'd'])
+    await st().restoreChange(log()[0].id)
+    expect(ids().sort()).toEqual(['d', 'r'])
+  })
+
+  it('组里新加出来的（改还款时补的差额）记 before = null，改回时删掉它', async () => {
+    const r = tx('r', { type: 'transfer', amount: 3000 })
+    store.useStore.setState({ transactions: [r] })
+    await st().changeGroup(async () => {
+      await st().editTx({ ...r, amount: 2900 })
+      await st().addTx(tx('d', { type: 'adjust', amount: 100 }))
+    })
+    expect(log()).toHaveLength(1)
+    expect(log()[0]).toMatchObject({ kind: 'edit', items: [{ id: 'r' }, { id: 'd', before: null }] })
+    await st().restoreChange(log()[0].id)
+    expect(st().transactions).toEqual([r])
+  })
+
+  it('删电表读数也记，恢复 = 原样加回去', async () => {
+    store.useStore.setState({ meter_readings: [mr('m1')] })
+    await st().removeMeterReading('m1')
+    expect(log()[0]).toMatchObject({ kind: 'delete', items: [{ table: 'meter_readings', id: 'm1' }] })
+    await st().restoreChange(log()[0].id)
+    expect(st().meter_readings).toEqual([mr('m1')])
+  })
+
+  it('最多留 40 行：再记就删最老的', async () => {
+    const many = Array.from({ length: 41 }, (_, i) => tx(`t${i}`))
+    store.useStore.setState({ transactions: many })
+    for (let i = 0; i < 41; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      await st().removeTx(`t${i}`)
+    }
+    expect(log()).toHaveLength(40)
+    expect(log().some((e) => e.items[0].id === 't0')).toBe(false)
+    expect(api.deleteChangeEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('没网也记：进修改记录自己的队列，不算「N 笔没上传」，也不弹提示盖掉删除那条', async () => {
+    api.deleteTx.mockRejectedValue(offline())
+    api.saveChangeEntry.mockRejectedValue(offline())
+    store.useStore.setState({ transactions: [tx('a')] })
+    await st().removeTx('a')
+    expect(log()).toHaveLength(1)
+    expect(st().outboxCount).toBe(1)
+    expect(JSON.parse(ls.map.get('jz_outbox_cl_v1')!).entries).toHaveLength(1)
   })
 })

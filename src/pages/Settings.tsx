@@ -72,13 +72,14 @@ export function Settings() {
   const meter_readings = useStore((st) => st.meter_readings)
   const meter_notes = useStore((st) => st.meter_notes)
   const prefs = useStore((st) => st.prefs)
+  const change_log = useStore((st) => st.change_log)
   // 「参数」那一行的副标题：最常看的那一项 + 改过几项
   const prefsChanged = changedCount(prefs)
   // 「生活」那组里用电记录的副标题：电表上次读数
   const lastMeter = useMemo(() => sortReadings(meter_readings).at(-1), [meter_readings])
   const snapshot = useMemo(
-    () => ({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs }),
-    [accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs],
+    () => ({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log }),
+    [accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log],
   )
   // 外页面导出的 CSV 只有外页面那本账（藏掉的、校准行都不在）：导出不能成为绕过外页面的口子
   const csvSnapshot = useMemo(() => ({ ...snapshot, transactions: outerList(transactions, accounts, mode) }), [snapshot, transactions, accounts, mode])
@@ -200,6 +201,8 @@ export function Settings() {
           snap = { ...snap, prefs }
           warn.push(`此备份不含参数设置；现有${prefs.length}项参数保留不变。`)
         }
+        // 0017 之前的备份没有修改和删除记录：现有的原样保留（只是记录，不用特意提）
+        if (!/"change_log"\s*:/.test(text)) snap = { ...snap, change_log }
         if (meta.synced === false) warn.push('注意：此备份导出时未与云端同步（已标记「未同步」），数据可能不完整。')
         if (!trustworthy) warn.push('注意：本次启动后尚未同步成功。若恢复中途失败，会回退到本机当前数据，可能少于云端。')
         // 待传队列不会被恢复清掉——那几笔是用户真记过的账，丢了没处找。
@@ -331,6 +334,8 @@ export function Settings() {
         <Item icon="⚡" label="用电记录" hint={lastMeter ? `上次读数${fmtReading(lastMeter.centi_kwh)} · ${fmtIsoZh(lastMeter.read_at)}` : '暂无记录'} onClick={() => nav('/power')} />
         {/* 设置 → 参数（2026-11-09，用户看效果图选「甲 · 单独一页」：以后参数会越来越多，设置页只多这一行）。和里外页面无关，两边一样 */}
         <Item icon="🎚️" label="参数" hint={prefsChanged ? `已修改${prefsChanged}项` : '全部默认'} onClick={() => nav('/params')} />
+        {/* 修改和删除记录（0017，用户 2026-12-10）：最近二十次，能恢复 / 改回 */}
+        <Item icon="🕘" label="修改和删除记录" hint="最近20次，可恢复" onClick={() => nav('/changes')} />
       </Group>
 
       <Group title="备份与恢复">

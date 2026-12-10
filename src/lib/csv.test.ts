@@ -33,7 +33,7 @@ const fadj: FacadeAdjust = { id: F1, account_id: A1, date: '2026-09-27', cents: 
 const M1 = '66666666-6666-4666-8666-666666666666'
 const M2 = '77777777-7777-4777-8777-777777777777'
 const reading: MeterReading = { id: M1, read_at: '2026-10-03T13:40:00.000Z', centi_kwh: 339340, created_at: '2026-10-03T13:40:05.000Z' }
-const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [tx], facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [] }
+const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [tx], facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
 
 function file(over: Record<string, unknown> = {}): string {
   return JSON.stringify({ version: 1, exported_at: '2026-09-04T00:00:00.000Z', accounts: [acc], categories: [cat], transactions: [tx], facade_adjusts: [], meter_readings: [], ...over })
@@ -84,7 +84,7 @@ describe('parseImport', () => {
   it('JSON 里电表读数紧跟在外页面校准后面——备份脚本的 buildJson 也是这个键序，两边的文件要能逐字节对上', () => {
     // 变异：把 meter_readings 挪到 transactions 前面 → 红
     const obj = JSON.parse(buildJson({ ...snap, meter_readings: [reading] }, { synced: true, lastSync: null })) as Record<string, unknown>
-    expect(Object.keys(obj)).toEqual(['version', 'exported_at', 'synced', 'last_sync', 'accounts', 'categories', 'transactions', 'facade_adjusts', 'meter_readings', 'meter_notes', 'prefs'])
+    expect(Object.keys(obj)).toEqual(['version', 'exported_at', 'synced', 'last_sync', 'accounts', 'categories', 'transactions', 'facade_adjusts', 'meter_readings', 'meter_notes', 'prefs', 'change_log'])
     // centi_kwh 原样是整数，不过任何换算
     expect(obj.meter_readings).toEqual([reading])
   })
@@ -297,7 +297,7 @@ describe('导出可不可信', () => {
 describe('CSV 里的公式注入（2026-10-08 审出来的）', () => {
   it('备注以 = + - @ 开头的，前面垫一个单引号，Excel 就当文字不当公式；带回车的加引号', () => {
     // 变异：去掉垫引号那行 → 红
-    const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [{ ...tx, note: '=HYPERLINK("http://x")' }, { ...tx, id: T2, note: '+86 打车' }, { ...tx, id: '66666666-6666-4666-8666-666666666666', note: '第一行\r第二行' }], facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [] }
+    const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [{ ...tx, note: '=HYPERLINK("http://x")' }, { ...tx, id: T2, note: '+86 打车' }, { ...tx, id: '66666666-6666-4666-8666-666666666666', note: '第一行\r第二行' }], facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
     const csv = buildCsv(snap)
     expect(csv).toContain(',"\'=HYPERLINK(""http://x"")"')
     expect(csv).toContain(",'+86 打车,")

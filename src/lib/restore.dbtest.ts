@@ -26,6 +26,7 @@ import mig0013 from '../../supabase/migrations/0013_meter_notes.sql?raw'
 import mig0014 from '../../supabase/migrations/0014_prefs.sql?raw'
 import mig0015 from '../../supabase/migrations/0015_due_shift.sql?raw'
 import mig0016 from '../../supabase/migrations/0016_settle_parts.sql?raw'
+import mig0017 from '../../supabase/migrations/0017_change_log.sql?raw'
 import migrateSql from '../../scripts/migrate-facade.sql?raw'
 import type { Account, Snapshot, Transaction } from '../types'
 import { migrateFacade } from './facade'
@@ -60,6 +61,7 @@ async function freshDb(): Promise<PGlite> {
   await db.exec(mig0014)
   await db.exec(mig0015)
   await db.exec(mig0016)
+  await db.exec(mig0017)
   return db
 }
 
@@ -78,6 +80,8 @@ interface Snap {
   meter_notes?: Row[]
   /** 0014。可缺，同上 */
   prefs?: Row[]
+  /** 0017。可缺，同上 */
+  change_log?: Row[]
 }
 
 /** 对应 csv.ts 的 buildJson：库里存的是「元」，备份文件里是整数「分」 */
@@ -97,6 +101,8 @@ async function exportBackup(db: PGlite): Promise<Snap> {
     meter_notes: await q(db, 'select id,day::text as day,note,created_at from meter_notes order by id'),
     // 0014：参数，按 id 升序和 api.ts、备份脚本一致
     prefs: await q(db, 'select id,key,value,updated_at from prefs order by id'),
+    // 0017：修改和删除记录，items 是 jsonb，驱动直接给对象
+    change_log: await q(db, 'select id,at,kind,items from change_log order by id'),
   }
 }
 
@@ -137,6 +143,13 @@ async function importRefs(db: PGlite, snap: Snap): Promise<void> {
       [p.id, p.key, p.value, p.updated_at],
     )
   }
+  for (const e of snap.change_log ?? []) {
+    await db.query(
+      `insert into change_log (id,at,kind,items) values ($1,$2,$3,$4)
+       on conflict (id) do update set at=excluded.at,kind=excluded.kind,items=excluded.items`,
+      [e.id, e.at, e.kind, JSON.stringify(e.items)],
+    )
+  }
   const ordered = [...snap.categories.filter((c) => !c.parent_id), ...snap.categories.filter((c) => c.parent_id)]
   for (const c of ordered) {
     await db.query(
@@ -175,6 +188,7 @@ async function wipeAll(db: PGlite): Promise<void> {
   await db.exec('delete from meter_readings where id is not null')
   await db.exec('delete from meter_notes where id is not null')
   await db.exec('delete from prefs where id is not null')
+  await db.exec('delete from change_log where id is not null')
   await db.exec('delete from facade_adjusts where id is not null')
   await db.exec('delete from transactions where id is not null')
   await db.exec('delete from categories where parent_id is not null')
@@ -211,6 +225,13 @@ async function seed(db: PGlite): Promise<void> {
   // 0014：参数，id 是 prefs.ts 登记表写死的；电价「没填」是空串
   await db.query('insert into prefs (id,key,value) values ($1,$2,$3)', ['70726566-0000-4000-8000-000000000001', 'power.avgDays', '7'])
   await db.query('insert into prefs (id,key,value) values ($1,$2,$3)', ['70726566-0000-4000-8000-000000000006', 'power.price', ''])
+  // 0017：修改和删除记录，items 里是改之前的原样（带 emoji 的备注）
+  await db.query('insert into change_log (id,at,kind,items) values ($1,$2,$3,$4)', [
+    'c1000000-0000-4000-8000-000000000001',
+    '2026-12-10T01:00:00Z',
+    'delete',
+    JSON.stringify([{ table: 'transactions', id: 'c2000000-0000-4000-8000-000000000001', before: { id: 'c2000000-0000-4000-8000-000000000001', amount: 2500, note: '拉面😀' } }]),
+  ])
 }
 
 const byId = (rows: Row[]) => [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)))
@@ -254,6 +275,9 @@ describe('整库恢复', () => {
     expect(back.meter_notes).toEqual(backup.meter_notes)
     expect(back.meter_notes!.map((n) => n.day)).toEqual(['2026-10-07', '2026-10-08'])
     // 参数：一项不少，空串的电价还是空串（不是 null）
+    // 修改和删除记录：jsonb 一个字不差
+    expect(back.change_log).toEqual(backup.change_log)
+    expect(back.change_log).toHaveLength(1)
     expect(back.prefs).toEqual(backup.prefs)
     expect(back.prefs!.map((p) => [p.key, p.value])).toEqual([
       ['power.avgDays', '7'],
@@ -432,6 +456,7 @@ const asSnap = (s: Snapshot): Snap => ({
   meter_readings: s.meter_readings as unknown as Row[],
   meter_notes: s.meter_notes as unknown as Row[],
   prefs: s.prefs as unknown as Row[],
+  change_log: s.change_log as unknown as Row[],
 })
 
 /** 完整走一遍 store.ts 的 restoreSnapshot：**先校验**，不过就一个字节都不动云端；过了才 wipe→import */
@@ -449,6 +474,7 @@ interface RawFile {
   meter_readings?: unknown[]
   meter_notes?: unknown[]
   prefs?: unknown[]
+  change_log?: unknown[]
 }
 
 const uid = (n: number): string => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -531,6 +557,12 @@ function legalBackup(): RawFile {
       { id: '70726566-0000-4000-8000-000000000001', key: 'power.avgDays', value: '7', updated_at: '2026-11-09T05:00:00.000Z' },
       { id: '70726566-0000-4000-8000-000000000006', key: 'power.price', value: '', updated_at: '2026-11-09T05:01:00.000Z' },
       { id: '70726566-0000-4000-8000-000000000099', key: '键'.repeat(64), value: '😀'.repeat(200), updated_at: '2026-11-09T05:02:00+08:00' },
+    ],
+    // 0017：一次删除（带一笔流水的原样）、一次修改（还款和它新加出来的差额，before 为 null）、一次删读数
+    change_log: [
+      { id: uid(901), at: '2026-12-10T01:00:00.000Z', kind: 'delete', items: [{ table: 'transactions', id: uid(902), before: { id: uid(902), date: '2026-12-09', type: 'expense', amount: 2500, account_id: null, to_account_id: null, category_id: null, note: '拉面😀', created_at: '2026-12-09T04:00:00.000Z' } }] },
+      { id: uid(903), at: '2026-12-10T01:01:00.000Z', kind: 'edit', items: [{ table: 'transactions', id: uid(904), before: { id: uid(904), amount: 3000, settle_parts: [`${uid(905)}#2`] } }, { table: 'transactions', id: uid(906), before: null }] },
+      { id: uid(907), at: '2026-12-10T09:02:00+08:00', kind: 'delete', items: [{ table: 'meter_readings', id: uid(908), before: { id: uid(908), read_at: '2026-12-10T01:00:00.000Z', centi_kwh: 1234560, created_at: '2026-12-10T01:00:00.000Z' } }] },
     ],
   }
 }
@@ -757,6 +789,7 @@ describe('落地前校验：凡是通过的都能真的导进去', () => {
       meter_readings: iso(snap.meter_readings!).map((m) => ({ ...m, read_at: new Date(m.read_at as string).toISOString() })),
       meter_notes: iso(snap.meter_notes!),
       prefs: snap.prefs!.map((p) => ({ ...p, updated_at: new Date(p.updated_at as string).toISOString() })),
+      change_log: snap.change_log!.map((e) => ({ ...e, at: new Date(e.at as string).toISOString() })),
     }
     expect(() => validateImport(asFile)).not.toThrow()
   })

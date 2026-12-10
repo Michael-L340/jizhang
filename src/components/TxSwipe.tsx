@@ -43,9 +43,13 @@ export function TxSwipe({ tx, children }: Props) {
       // 不弹确认框，靠撤销兜底：撤销 = 原样再记一笔（同一个 id，云端已删就是干净的插入；没网时队列里的「删」被「加」覆盖）
       // 白条还款挂着的差额校准一起删、一起撤销（留着就成了一条没头没尾的校准，去抵别的单）
       const diffs = repayDiffsOf(tx, st.transactions, st.accounts)
-      const ok = await removeTx(tx.id)
+      // 修改和删除记录里算一次（还款和差额一起恢复）
+      const ok = await st.changeGroup(async () => {
+        if (!(await removeTx(tx.id))) return false
+        for (const d of diffs) await removeTx(d.id)
+        return true
+      })
       if (!ok) return
-      for (const d of diffs) await removeTx(d.id)
       showToast(`已删除 ${amountText(tx)}`, async () => {
         if (await addTx(tx)) for (const d of diffs) await addTx(d)
       })
@@ -63,7 +67,9 @@ export function TxSwipe({ tx, children }: Props) {
     const repay = panelRepayOf(tx, st.transactions, st.accounts)
     const group = repay ? [repay, ...repayDiffsOf(repay, st.transactions, st.accounts)] : [tx]
     // 一条失败也接着挪别的（失败的那条 store 会回滚并提示），不然还款挪了、差额留在旧日子
-    for (const t of group) if (t.date !== d) await editTx({ ...t, date: d })
+    await st.changeGroup(async () => {
+      for (const t of group) if (t.date !== d) await editTx({ ...t, date: d })
+    })
   }
 
   const onDown = (e: React.PointerEvent) => {

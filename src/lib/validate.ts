@@ -17,7 +17,7 @@
 //
 // 报错必须是人话，还要指出第几条、哪个字段、什么问题：真出事那天，用户是一个人
 // 举着手机看着这句话决定下一步怎么办的。只报第一个错，报一串没人看得完。
-import type { Account, CatKind, Category, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction, TxType } from '../types'
+import type { Account, CatKind, Category, ChangeEntry, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction, TxType } from '../types'
 import { TX_TYPE_LABEL } from '../types'
 import { categoryKindOf } from './compute'
 
@@ -356,6 +356,28 @@ function readPref(v: unknown, i: number): Pref {
   return { id: r.id as string, key: key as string, value: value as string, updated_at: r.updated_at as string }
 }
 
+/**
+ * 0017 修改和删除记录的一行。items 里「改之前的样子」不逐字段校验：恢复时那一条照样要过记一笔的校验和数据库约束，
+ * 这里只守数据库那几条 check（kind 两种、items 是 1–50 项的数组、整段不超过 100000 字节）。
+ */
+function readChangeEntry(v: unknown, i: number): ChangeEntry {
+  const fail: Fail = failer(`备份文件第 ${i + 1} 条修改记录`)
+  const r = asRow(v)
+  if (!r) fail('不是一条记录，文件可能已损坏')
+  if (typeof r.id !== 'string' || !isUuid(r.id)) fail(`的 id「${String(r.id)}」不是合法的 UUID，数据库不接受`)
+  if (!isTimestamp(r.at)) fail(`的时间不是合法的时间（读到 ${JSON.stringify(r.at)}）`)
+  if (r.kind !== 'edit' && r.kind !== 'delete') fail(`的种类只能是 edit / delete（读到 ${JSON.stringify(r.kind)}）`)
+  const items: unknown = r.items
+  if (!Array.isArray(items) || items.length < 1 || items.length > 50) fail('的内容要是 1 到 50 项')
+  for (const it of items as unknown[]) {
+    const x = asRow(it)
+    if (!x || (x.table !== 'transactions' && x.table !== 'meter_readings') || typeof x.id !== 'string' || !isUuid(x.id)) fail('的内容格式不对，文件可能已损坏')
+    if (x.before !== null && (typeof x.before !== 'object' || Array.isArray(x.before))) fail('的内容格式不对，文件可能已损坏')
+  }
+  if (new TextEncoder().encode(JSON.stringify(items)).length > 100000) fail('太大了，数据库不接受')
+  return { id: r.id as string, at: r.at as string, kind: r.kind as ChangeEntry['kind'], items: items as ChangeEntry['items'] }
+}
+
 // ── 跨行：外键、唯一索引、触发器，这些都要看过整份文件才知道 ──
 
 function checkAccounts(accounts: Account[]): void {
@@ -483,7 +505,7 @@ function checkPrefs(rows: Pref[]): void {
  * facade_adjusts 缺失按空处理（0010 之前的文件）；要不要按老偏移量换算，是 csv.ts parseImport 的事。
  * meter_readings 缺失按空处理（0011 之前的文件），没有什么可换算的；meter_notes 同理（0013），prefs 同理（0014）。
  */
-export function validateImport(raw: { accounts: unknown[]; categories: unknown[]; transactions: unknown[]; facade_adjusts?: unknown[]; meter_readings?: unknown[]; meter_notes?: unknown[]; prefs?: unknown[] }): Snapshot {
+export function validateImport(raw: { accounts: unknown[]; categories: unknown[]; transactions: unknown[]; facade_adjusts?: unknown[]; meter_readings?: unknown[]; meter_notes?: unknown[]; prefs?: unknown[]; change_log?: unknown[] }): Snapshot {
   const accounts = raw.accounts.map(readAccount)
   checkAccounts(accounts)
   const categories = raw.categories.map(readCategory)
@@ -498,5 +520,11 @@ export function validateImport(raw: { accounts: unknown[]; categories: unknown[]
   checkMeterNotes(meter_notes)
   const prefs = (raw.prefs ?? []).map(readPref)
   checkPrefs(prefs)
-  return { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs }
+  const change_log = (raw.change_log ?? []).map(readChangeEntry)
+  const clIds = new Set<string>()
+  change_log.forEach((e, i) => {
+    if (clIds.has(e.id)) failer(`备份文件第 ${i + 1} 条修改记录`)(`的 id 和前面某一条重复了（${e.id}）`)
+    clIds.add(e.id)
+  })
+  return { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log }
 }

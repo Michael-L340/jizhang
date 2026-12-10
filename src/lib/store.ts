@@ -1,18 +1,20 @@
 // 全局状态。页面只从这里读数据、只调这里的动作；这里是唯一调用 api.ts 的地方。
 import { useMemo } from 'react'
 import { create } from 'zustand'
-import type { Account, CatKind, Category, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
+import type { Account, CatKind, Category, ChangeEntry, ChangeItem, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
 import * as api from './api'
 // 助手弹层要用的类型和错误（页面、组件不许直接碰 api.ts，从这里拿）
 export { AssistantError, type AssistantMsg, type AssistantReply } from './api'
 import { CACHE_LIMIT_BYTES, cacheBytes, IDB_LIMIT_BYTES, type BackupStatus } from './backup'
-import { dropLegacy, LEDGER_KEY, MN_OUTBOX_KEY, MR_OUTBOX_KEY, PF_OUTBOX_KEY, readLedger, readOutboxDump, removeLedger, removeOutboxDump, storageQuota, writeLedger, writeOutboxDump, type Backend } from './cache'
+import { CL_OUTBOX_KEY, dropLegacy, LEDGER_KEY, MN_OUTBOX_KEY, MR_OUTBOX_KEY, PF_OUTBOX_KEY, readLedger, readOutboxDump, removeLedger, removeOutboxDump, storageQuota, writeLedger, writeOutboxDump, type Backend } from './cache'
 import { nowIso } from './date'
 import { applyPending, DELETED, type Pending } from './pending'
-import { packOutbox, unpackMnOutbox, unpackMrOutbox, unpackOutbox, unpackPfOutbox, type Outbox, type OutboxDump } from './outbox'
+import { packOutbox, unpackClOutbox, unpackMnOutbox, unpackMrOutbox, unpackOutbox, unpackPfOutbox, type Outbox, type OutboxDump } from './outbox'
 import { parsePrice, PRICE_KEY } from './meter'
 import { PRICE_PREF, pricePref, prefRow } from './prefs'
 import { INNER_TTL_MS, type Mode } from './facade'
+import { currentOf, nowOf, overflow, restorePlan, revertedBy, sameRow } from './changeLog'
+import { newId } from './id'
 
 // 账本快照存 IndexedDB、待传队列存 localStorage，存哪、怎么兜底都在 cache.ts；这里只管内容。
 interface Cache extends Snapshot {
@@ -44,6 +46,8 @@ function parseCache(raw: string | null): Cache | null {
       meter_notes: Array.isArray(c.meter_notes) ? c.meter_notes : [],
       // 0014 之前写的缓存没有参数，同上（没有就是全按默认）
       prefs: Array.isArray(c.prefs) ? c.prefs : [],
+      // 0017 之前写的缓存没有修改和删除记录，同上
+      change_log: Array.isArray(c.change_log) ? c.change_log : [],
     }
   } catch {
     return null
@@ -85,6 +89,7 @@ function serializeCache(s: Snapshot): string {
     meter_readings: s.meter_readings,
     meter_notes: s.meter_notes,
     prefs: s.prefs,
+    change_log: s.change_log,
     at: nowIso(),
   }
   return JSON.stringify(c)
@@ -181,6 +186,13 @@ export interface State extends Snapshot {
   savePref: (p: Pref) => Promise<boolean>
   /** 删掉一项 = 回到默认（「恢复默认」） */
   removePref: (id: string) => Promise<boolean>
+  /**
+   * 设置 → 修改和删除记录（0017）：fn 里的几次改动记成一行（白条还款连带差额一起删 / 一起改）。
+   * 不包的话，每次 editTx / removeTx / removeMeterReading 各记一行；新加的不记。
+   */
+  changeGroup: <T>(fn: () => Promise<T>) => Promise<T>
+  /** 把这一行恢复成改之前的样子；成功后这一行删掉，提示条上能撤销 */
+  restoreChange: (id: string) => Promise<boolean>
   /** 合并导入：同 id 覆盖，不删任何东西 */
   importSnapshot: (snap: Snapshot) => Promise<void>
   /**
@@ -217,10 +229,12 @@ const pendingFa: Pending<FacadeAdjust> = new Map()
 const pendingMr: Pending<MeterReading> = new Map()
 const pendingMn: Pending<MeterNote> = new Map()
 const pendingPf: Pending<Pref> = new Map()
+const pendingCl: Pending<ChangeEntry> = new Map()
 // 用电那两张、参数的「哪次同步之后才能退休」编号（settle / retirePatches，见下面流水那几张的说明）
 const settledMr = new Map<string, number>()
 const settledMn = new Map<string, number>()
 const settledPf = new Map<string, number>()
+const settledCl = new Map<string, number>()
 
 // ── 待上传队列 ────────────────────────────────────────────────
 // 上面那两张补丁表管的是「请求飞在路上」，60 秒就过期；这一张管的是「请求根本没发出去」，
@@ -234,7 +248,7 @@ const outboxTx: Outbox = new Map()
  */
 interface Side<T extends { id: string }> {
   /** state 里那一节 */
-  key: 'meter_readings' | 'meter_notes' | 'prefs'
+  key: 'meter_readings' | 'meter_notes' | 'prefs' | 'change_log'
   /** localStorage 的键 */
   storage: string
   /** 待传队列 */
@@ -306,11 +320,33 @@ const pfSide: Side<Pref> = {
   rejected: '有1项设置上传被拒绝',
 }
 
-/** 对三张表各做一遍（泛型函数不能直接吃联合类型，所以这么转一手） */
+/**
+ * 修改和删除记录（0017）也走同一套。它不算「N 笔没上传」（outboxSize）：删一笔就多出一条「没上传」会吓人，
+ * 而且它丢了也只是少一行记录，账不受影响。
+ */
+const clSide: Side<ChangeEntry> = {
+  key: 'change_log',
+  storage: CL_OUTBOX_KEY,
+  q: new Map(),
+  pending: pendingCl,
+  settled: settledCl,
+  onDisk: true,
+  late: new Map(),
+  unpack: unpackClOutbox,
+  put: (v) => api.saveChangeEntry(v),
+  del: (id) => api.deleteChangeEntry(id),
+  what: '记录',
+  failPut: '保存修改记录失败',
+  failDel: '删除修改记录失败',
+  rejected: '有1条修改记录上传被拒绝',
+}
+
+/** 对四张表各做一遍（泛型函数不能直接吃联合类型，所以这么转一手） */
 function eachSide(f: <T extends { id: string }>(s: Side<T>) => void): void {
   f(mrSide)
   f(mnSide)
   f(pfSide)
+  f(clSide)
 }
 
 /** state 里那一节，按 Side 的类型读 */
@@ -393,6 +429,11 @@ function retirePatches(my: number): void {
     if (g >= my) continue
     pendingPf.delete(id)
     settledPf.delete(id)
+  }
+  for (const [id, g] of settledCl) {
+    if (g >= my) continue
+    pendingCl.delete(id)
+    settledCl.delete(id)
   }
 }
 
@@ -564,8 +605,8 @@ async function flushSide<T extends { id: string }>(s: Side<T>): Promise<boolean>
 }
 
 /** 已经在队列里的 id 的后续增删：只改队列和界面，马上试着补传（同 queueWrite） */
-function queueSide<T extends { id: string }>(s: Side<T>, id: string, v: T | typeof DELETED): true {
-  if (!enqueueSide(s, id, v)) useStore.getState().showToast(offlineToast(false, ''))
+function queueSide<T extends { id: string }>(s: Side<T>, id: string, v: T | typeof DELETED, quiet = false): true {
+  if (!enqueueSide(s, id, v) && !quiet) useStore.getState().showToast(offlineToast(false, ''))
   useStore.setState(patchSide(s, id, v))
   useStore.setState({ outboxCount: outboxSize() })
   useStore.getState().persist()
@@ -577,8 +618,8 @@ function queueSide<T extends { id: string }>(s: Side<T>, id: string, v: T | type
  * 用电那两张表的一次写入（记 / 删）。先写云端再进 state，不做乐观更新；
  * 没网（明确断网或请求失败但不是数据被拒）就进队列、照样进 state，返回 true。
  */
-async function writeSide<T extends { id: string }>(s: Side<T>, id: string, v: T | typeof DELETED): Promise<boolean> {
-  if (s.q.has(id)) return queueSide(s, id, v)
+async function writeSide<T extends { id: string }>(s: Side<T>, id: string, v: T | typeof DELETED, quiet = false): Promise<boolean> {
+  if (s.q.has(id)) return queueSide(s, id, v, quiet)
   const st = useStore.getState()
   try {
     if (offlineNow()) throw offlineError()
@@ -592,7 +633,7 @@ async function writeSide<T extends { id: string }>(s: Side<T>, id: string, v: T 
     return true
   } catch (e) {
     if (api.isPermanentError(e)) {
-      st.showToast(`${v === DELETED ? s.failDel : s.failPut}：${api.friendlyError(e)}`)
+      if (!quiet) st.showToast(`${v === DELETED ? s.failDel : s.failPut}：${api.friendlyError(e)}`)
       return false
     }
     // 没网：和记账一样，先存本机、联网后自动补传。对用户来说已经记下了
@@ -600,9 +641,74 @@ async function writeSide<T extends { id: string }>(s: Side<T>, id: string, v: T 
     useStore.setState(patchSide(s, id, v))
     useStore.setState({ outboxCount: outboxSize() })
     st.persist()
-    st.showToast((e === SLOW ? slowToast : offlineToast)(saved, v === DELETED ? '删除' : s.what))
+    // quiet：修改记录是跟着一次记账写的，那次记账自己会弹提示（带撤销），别拿这条盖掉它
+    if (!quiet) st.showToast((e === SLOW ? slowToast : offlineToast)(saved, v === DELETED ? '删除' : s.what))
     return true
   }
+}
+
+// ── 设置 → 修改和删除记录（0017） ─────────────────────────────
+/** changeGroup 正在收的那几条（null = 没在收）；muted > 0 = 正在恢复，那几下改动不记 */
+let group: ChangeItem[] | null = null
+let muted = 0
+/** 这个会话里新记的（id → 什么时候），见 noteChange */
+const justAdded = new Map<string, number>()
+const FRESH_MS = 120_000
+
+/** 记一行：先进界面（不等云端：紧接着的撤销要能看到它），再写云端；超出 KEEP 的老记录顺手删掉 */
+function logChange(items: ChangeItem[]): void {
+  const st = useStore.getState()
+  const cur = currentOf(st.transactions, st.meter_readings)
+  // 这次操作里新加出来、又没留下的（before、现在都没有）不算；整行都没变的不记
+  const real = items.filter((it) => !(it.before === null && !nowOf(it, cur)))
+  if (!real.length) return
+  const kind = real.every((it) => !it.before || !nowOf(it, cur)) && real.some((it) => it.before) ? 'delete' : 'edit'
+  const e: ChangeEntry = { id: newId(), at: nowIso(), kind, items: real }
+  useStore.setState(patchSide(clSide, e.id, e))
+  void writeSide(clSide, e.id, e, true)
+  for (const id of overflow(useStore.getState().change_log)) {
+    useStore.setState(patchSide(clSide, id, DELETED))
+    void writeSide(clSide, id, DELETED, true)
+  }
+}
+
+function dropChange(id: string): void {
+  useStore.setState(patchSide(clSide, id, DELETED))
+  void writeSide(clSide, id, DELETED, true)
+}
+
+/**
+ * 一次改动之前叫：next = 改完的样子（删 = null）。
+ * - 在 changeGroup 里：先收着，组结束时记成一行；
+ * - 这一下把上一次改动原样改回去了（提示条上的「撤销」）：删掉那一行，这一下不记；
+ * - 新加的（之前没有这一条）不记；其余记一行。
+ */
+function noteChange(table: ChangeItem['table'], id: string, next: Transaction | MeterReading | null): void {
+  if (muted) return
+  const st = useStore.getState()
+  const cur = currentOf(st.transactions, st.meter_readings)
+  const before = (table === 'transactions' ? cur.tx.get(id) : cur.mr.get(id)) ?? null
+  // 刚记的、两分钟内又删掉的不记：多半是记完点了提示条上的「撤销」，列一行「删除」只会添乱
+  if (before && !next && Date.now() - (justAdded.get(id) ?? -Infinity) < FRESH_MS) {
+    justAdded.delete(id)
+    return
+  }
+  if (group) {
+    if (!before) justAdded.set(id, Date.now())
+    if (!group.some((it) => it.table === table && it.id === id)) group.push({ table, id, before } as ChangeItem)
+    return
+  }
+  const undone = revertedBy(st.change_log, table, id, next, cur)
+  if (undone) return dropChange(undone)
+  if (!before) {
+    justAdded.set(id, Date.now())
+    return
+  }
+  if (sameRow(before, next)) return
+  const e: ChangeEntry = { id: newId(), at: nowIso(), kind: next ? 'edit' : 'delete', items: [{ table, id, before } as ChangeItem] }
+  useStore.setState(patchSide(clSide, e.id, e))
+  void writeSide(clSide, e.id, e, true)
+  for (const old of overflow(useStore.getState().change_log)) dropChange(old)
 }
 
 /**
@@ -782,6 +888,7 @@ export const useStore = create<State>((set, get) => ({
   meter_readings: [],
   meter_notes: [],
   prefs: [],
+  change_log: [],
   auth: 'loading',
   loaded: false,
   syncing: false,
@@ -829,6 +936,7 @@ export const useStore = create<State>((set, get) => ({
         meter_readings: applyPending(cache?.meter_readings ?? [], mrSide.q),
         meter_notes: applyPending(cache?.meter_notes ?? [], mnSide.q),
         prefs: applyPending(cache?.prefs ?? [], pfSide.q),
+        change_log: applyPending(cache?.change_log ?? [], clSide.q),
         lastSync: cache?.at ?? null,
         cacheBytes: raw ? cacheBytes([[LEDGER_KEY, raw]]) : 0,
       })
@@ -886,6 +994,7 @@ export const useStore = create<State>((set, get) => ({
         meter_readings: applyPending(applyPending(snap.meter_readings, pendingMr), mrSide.q),
         meter_notes: applyPending(applyPending(snap.meter_notes, pendingMn), mnSide.q),
         prefs: applyPending(applyPending(snap.prefs, pendingPf), pfSide.q),
+        change_log: applyPending(applyPending(snap.change_log, pendingCl), clSide.q),
       }
       cancelRetry()
       retryAt = 0
@@ -927,7 +1036,7 @@ export const useStore = create<State>((set, get) => ({
    */
   async flushOutbox() {
     if (flushing) return flushing.then(() => get().flushOutbox())
-    if (get().auth !== 'in' || outboxSize() === 0 || offlineNow()) return
+    if (get().auth !== 'in' || (outboxSize() === 0 && clSide.q.size === 0) || offlineNow()) return
     let done!: () => void
     flushing = new Promise<void>((r) => (done = r))
     let stopped = false
@@ -967,7 +1076,8 @@ export const useStore = create<State>((set, get) => ({
       // 电表读数、用电备注、参数：同一套（按 id 覆盖写入，传几次都是同一条）。前面断了，后面这轮都不试
       if (!stopped) stopped = !(await flushSide(mrSide))
       if (!stopped) stopped = !(await flushSide(mnSide))
-      if (!stopped) await flushSide(pfSide)
+      if (!stopped) stopped = !(await flushSide(pfSide))
+      if (!stopped) await flushSide(clSide)
     } finally {
       flushing = null
       set({ outboxCount: outboxSize() })
@@ -984,9 +1094,9 @@ export const useStore = create<State>((set, get) => ({
       persistTimer = null
       // 冷启动没读出缓存、又还没同步成功过：内存里是白纸，写下去会盖掉本机那份好的
       if (!ledgerTrusted) return
-      const { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs } = get()
+      const { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log } = get()
       // 序列化在这里同步做（现读 state），落盘是异步的；多次写入由 cache.ts 排成一队，后写的后落地
-      const json = serializeCache({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs })
+      const json = serializeCache({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log })
       const gen = cacheGen
       const my = ++writeSeq
       writeLedger(json, { dropLegacy: outboxOnDisk }).then(
@@ -1036,12 +1146,17 @@ export const useStore = create<State>((set, get) => ({
     pendingMr.clear()
     pendingMn.clear()
     pendingPf.clear()
+    pendingCl.clear()
     settledTx.clear()
     settledCat.clear()
     settledFa.clear()
     settledMr.clear()
     settledMn.clear()
     settledPf.clear()
+    settledCl.clear()
+    group = null
+    muted = 0
+    justAdded.clear()
     // 换个人登录进来必须是外页面
     hiddenAt = null
     set({ mode: 'outer' })
@@ -1074,7 +1189,7 @@ export const useStore = create<State>((set, get) => ({
     // 退出登录之后别有个定时器还挂在那儿。
     cancelRetry()
     retryAt = 0
-    set({ auth: 'out', accounts: [], categories: [], transactions: [], facade_adjusts: [], meter_readings: [], meter_notes: [], prefs: [], loaded: false, lastSync: null, cacheBytes: 0, cacheDegraded: false, syncFailed: false, syncError: null, syncRetrying: false, syncing: false, syncingSince: null, backup: null, backupFailed: false, outboxCount: 0, outboxUnsaved: false })
+    set({ auth: 'out', accounts: [], categories: [], transactions: [], facade_adjusts: [], meter_readings: [], meter_notes: [], prefs: [], change_log: [], loaded: false, lastSync: null, cacheBytes: 0, cacheDegraded: false, syncFailed: false, syncError: null, syncRetrying: false, syncing: false, syncingSince: null, backup: null, backupFailed: false, outboxCount: 0, outboxUnsaved: false })
   },
 
   /**
@@ -1083,6 +1198,7 @@ export const useStore = create<State>((set, get) => ({
    * 下次同步「队列在最上面」把界面打回旧值，补传再把旧值写进云端——改动丢了、删掉的复活。
    */
   async addTx(t) {
+    noteChange('transactions', t.id, t)
     if (outboxTx.has(t.id)) return queueWrite(t.id, t, (s) => ({ transactions: [t, ...s.transactions.filter((x) => x.id !== t.id)] }))
     pendingTx.set(t.id, t)
     // 函数式 set + 按 id 打补丁：整数组快照回滚会把并发操作的结果一起抹掉
@@ -1118,6 +1234,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async editTx(t) {
+    noteChange('transactions', t.id, t)
     if (outboxTx.has(t.id)) return queueWrite(t.id, t, (s) => ({ transactions: s.transactions.map((x) => (x.id === t.id ? t : x)) }))
     const before = get().transactions.find((x) => x.id === t.id)
     pendingTx.set(t.id, t)
@@ -1148,6 +1265,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async removeTx(id) {
+    noteChange('transactions', id, null)
     if (outboxTx.has(id)) return queueWrite(id, DELETED, (s) => ({ transactions: s.transactions.filter((x) => x.id !== id) }))
     const row = get().transactions.find((x) => x.id === id)
     pendingTx.set(id, DELETED)
@@ -1269,8 +1387,64 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  addMeterReading: (r) => writeSide(mrSide, r.id, r),
-  removeMeterReading: (id) => writeSide(mrSide, id, DELETED),
+  addMeterReading: (r) => {
+    noteChange('meter_readings', r.id, r)
+    return writeSide(mrSide, r.id, r)
+  },
+  removeMeterReading: (id) => {
+    noteChange('meter_readings', id, null)
+    return writeSide(mrSide, id, DELETED)
+  },
+
+  async changeGroup(fn) {
+    // 已经在收了（嵌套）：并进外面那一组
+    if (group || muted) return fn()
+    const mine: ChangeItem[] = []
+    group = mine
+    try {
+      return await fn()
+    } finally {
+      if (group === mine) group = null
+      logChange(mine)
+    }
+  },
+
+  async restoreChange(id) {
+    const st = get()
+    const e = st.change_log.find((x) => x.id === id)
+    if (!e) return false
+    const { ops, undo } = restorePlan(e, currentOf(st.transactions, st.meter_readings))
+    let ok = true
+    muted++
+    try {
+      for (const o of ops) {
+        if (o.table === 'transactions') {
+          if (o.op === 'del') ok = (await get().removeTx(o.id)) && ok
+          else ok = (await (o.op === 'add' ? get().addTx(o.row as Transaction) : get().editTx(o.row as Transaction))) && ok
+        } else if (o.op === 'del') ok = (await get().removeMeterReading(o.id)) && ok
+        else ok = (await get().addMeterReading(o.row as MeterReading)) && ok
+      }
+    } finally {
+      muted--
+    }
+    if (!ok) return false
+    dropChange(id)
+    // 撤销「恢复」= 把恢复之前的样子放回去，按一次普通改动记（又会出现在列表里）
+    get().showToast(e.kind === 'delete' ? '已恢复' : '已改回', async () => {
+      const back = { id: newId(), at: nowIso(), kind: e.kind, items: undo } as ChangeEntry
+      const plan = restorePlan(back, currentOf(get().transactions, get().meter_readings))
+      await get().changeGroup(async () => {
+        for (const o of plan.ops) {
+          if (o.table === 'transactions') {
+            if (o.op === 'del') await get().removeTx(o.id)
+            else await (o.op === 'add' ? get().addTx(o.row as Transaction) : get().editTx(o.row as Transaction))
+          } else if (o.op === 'del') await get().removeMeterReading(o.id)
+          else await get().addMeterReading(o.row as MeterReading)
+        }
+      })
+    })
+    return true
+  },
   saveMeterNote: (n) => writeSide(mnSide, n.id, n),
   removeMeterNote: (id) => writeSide(mnSide, id, DELETED),
   savePref: (p) => writeSide(pfSide, p.id, p),
@@ -1298,6 +1472,7 @@ export const useStore = create<State>((set, get) => ({
       meter_readings: get().meter_readings,
       meter_notes: get().meter_notes,
       prefs: get().prefs,
+      change_log: get().change_log,
     }
     // 电表读数、用电备注、参数也算：只记过电表、没记过账的话，失败时同样要写回去，否则「已经退回操作前的样子」是假话
     const hadData = before.accounts.length > 0 || before.categories.length > 0 || before.transactions.length > 0 || before.meter_readings.length > 0 || before.meter_notes.length > 0 || before.prefs.length > 0

@@ -162,6 +162,24 @@ export interface Snapshot {
   meter_notes: MeterNote[]
   /** 0014：设置 → 参数。老备份文件没有这一节，按空的收（整库恢复时现在的参数原样保留） */
   prefs: Pref[]
+  /** 0017：设置 → 修改和删除记录。老备份文件没有这一节，按空的收（整库恢复时现在的记录原样保留） */
+  change_log: ChangeEntry[]
+}
+
+/** 0017：修改 / 删除记录里动到的一条：哪张表、哪个 id、改之前的样子（null = 这次操作里新加出来的） */
+export type ChangeItem =
+  | { table: 'transactions'; id: string; before: Transaction | null }
+  | { table: 'meter_readings'; id: string; before: MeterReading | null }
+
+/**
+ * 0017：设置 → 修改和删除记录的一行 = 一次修改或删除（用户 2026-12-10：「修改+删除，二十个」）。
+ * 白条还款连带的差额校准和那笔还款在同一行（lib/changeLog.ts）。
+ */
+export interface ChangeEntry {
+  id: string
+  at: string // ISO
+  kind: 'edit' | 'delete'
+  items: ChangeItem[]
 }
 
 /**
