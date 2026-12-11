@@ -30,6 +30,8 @@ export const MR_OUTBOX_KEY = 'jz_outbox_mr_v1'
 export const MN_OUTBOX_KEY = 'jz_outbox_mn_v1'
 /** 设置 → 参数的待传队列（2026-11-09，0014），同上 */
 export const PF_OUTBOX_KEY = 'jz_outbox_pf_v1'
+/** 0019 用电每天用量的待传队列（同上） */
+export const MD_OUTBOX_KEY = 'jz_outbox_md_v1'
 /** 0017 修改和删除记录的待传队列（同上） */
 export const CL_OUTBOX_KEY = 'jz_outbox_cl_v1'
 /**

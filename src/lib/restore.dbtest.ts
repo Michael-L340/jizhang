@@ -28,6 +28,7 @@ import mig0015 from '../../supabase/migrations/0015_due_shift.sql?raw'
 import mig0016 from '../../supabase/migrations/0016_settle_parts.sql?raw'
 import mig0017 from '../../supabase/migrations/0017_change_log.sql?raw'
 import mig0018 from '../../supabase/migrations/0018_prepaid.sql?raw'
+import mig0019 from '../../supabase/migrations/0019_meter_days.sql?raw'
 import migrateSql from '../../scripts/migrate-facade.sql?raw'
 import type { Account, Snapshot, Transaction } from '../types'
 import { migrateFacade } from './facade'
@@ -64,6 +65,7 @@ async function freshDb(): Promise<PGlite> {
   await db.exec(mig0016)
   await db.exec(mig0017)
   await db.exec(mig0018)
+  await db.exec(mig0019)
   return db
 }
 
@@ -80,6 +82,8 @@ interface Snap {
   meter_readings?: Row[]
   /** 0013。可缺，同上 */
   meter_notes?: Row[]
+  /** 0019。可缺，同上 */
+  meter_days?: Row[]
   /** 0014。可缺，同上 */
   prefs?: Row[]
   /** 0017。可缺，同上 */
@@ -102,6 +106,8 @@ async function exportBackup(db: PGlite): Promise<Snap> {
     meter_readings: (await q(db, 'select id,read_at,centi_kwh,created_at from meter_readings order by id')).map((m) => ({ ...m, centi_kwh: Number(m.centi_kwh) })),
     // 0013：day 是 date 列，按字符串取（PostgREST 也是给 YYYY-MM-DD）
     meter_notes: await q(db, 'select id,day::text as day,note,created_at from meter_notes order by id'),
+    // 0019：meter 是 smallint、centi_kwh 是 integer，驱动给的就是 number；day 按字符串取
+    meter_days: await q(db, 'select id,meter,day::text as day,centi_kwh,note,created_at from meter_days order by id'),
     // 0014：参数，按 id 升序和 api.ts、备份脚本一致
     prefs: await q(db, 'select id,key,value,updated_at from prefs order by id'),
     // 0017：修改和删除记录，items 是 jsonb，驱动直接给对象
@@ -137,6 +143,13 @@ async function importRefs(db: PGlite, snap: Snap): Promise<void> {
       `insert into meter_notes (id,day,note,created_at) values ($1,$2,$3,$4)
        on conflict (id) do update set day=excluded.day,note=excluded.note`,
       [n.id, n.day, n.note, n.created_at],
+    )
+  }
+  for (const d of snap.meter_days ?? []) {
+    await db.query(
+      `insert into meter_days (id,meter,day,centi_kwh,note,created_at) values ($1,$2,$3,$4,$5,$6)
+       on conflict (id) do update set meter=excluded.meter,day=excluded.day,centi_kwh=excluded.centi_kwh,note=excluded.note`,
+      [d.id, d.meter, d.day, d.centi_kwh, d.note ?? null, d.created_at],
     )
   }
   for (const p of snap.prefs ?? []) {
@@ -192,6 +205,7 @@ async function wipeAll(db: PGlite): Promise<void> {
   await db.exec('delete from meter_notes where id is not null')
   await db.exec('delete from prefs where id is not null')
   await db.exec('delete from change_log where id is not null')
+  await db.exec('delete from meter_days where id is not null')
   await db.exec('delete from facade_adjusts where id is not null')
   await db.exec('delete from transactions where id is not null')
   await db.exec('delete from categories where parent_id is not null')
@@ -225,6 +239,9 @@ async function seed(db: PGlite): Promise<void> {
   // 0013：用电备注，id 由日期推出（App 的 noteIdFor）；带 emoji 的那条按字符数算
   await db.query('insert into meter_notes (id,day,note) values ($1,$2,$3)', ['6d6e6f74-0000-4000-8000-000020261007', '2026-10-07', '没开空调'])
   await db.query('insert into meter_notes (id,day,note) values ($1,$2,$3)', ['6d6e6f74-0000-4000-8000-000020261008', '2026-10-08', '😀'.repeat(100)])
+  // 0019：两块表同一天各一行，一行带备注
+  await db.query('insert into meter_days (id,meter,day,centi_kwh) values ($1,$2,$3,$4)', ['6d646179-0001-4000-8000-000020261209', 1, '2026-12-09', 917])
+  await db.query('insert into meter_days (id,meter,day,centi_kwh,note) values ($1,$2,$3,$4,$5)', ['6d646179-0002-4000-8000-000020261209', 2, '2026-12-09', 304, '开了空调'])
   // 0014：参数，id 是 prefs.ts 登记表写死的；电价「没填」是空串
   await db.query('insert into prefs (id,key,value) values ($1,$2,$3)', ['70726566-0000-4000-8000-000000000001', 'power.avgDays', '7'])
   await db.query('insert into prefs (id,key,value) values ($1,$2,$3)', ['70726566-0000-4000-8000-000000000006', 'power.price', ''])
@@ -277,6 +294,12 @@ describe('整库恢复', () => {
     // 用电备注：一个字不差，日期还是那一天
     expect(back.meter_notes).toEqual(backup.meter_notes)
     expect(back.meter_notes!.map((n) => n.day)).toEqual(['2026-10-07', '2026-10-08'])
+    // 每天用量：一个 0.01 度都不差，没备注的还是 null
+    expect(back.meter_days).toEqual(backup.meter_days)
+    expect(back.meter_days!.map((d) => [d.meter, d.centi_kwh, d.note])).toEqual([
+      [1, 917, null],
+      [2, 304, '开了空调'],
+    ])
     // 参数：一项不少，空串的电价还是空串（不是 null）
     // 修改和删除记录：jsonb 一个字不差
     expect(back.change_log).toEqual(backup.change_log)
@@ -482,6 +505,7 @@ const asSnap = (s: Snapshot): Snap => ({
   facade_adjusts: s.facade_adjusts as unknown as Row[],
   meter_readings: s.meter_readings as unknown as Row[],
   meter_notes: s.meter_notes as unknown as Row[],
+  meter_days: s.meter_days as unknown as Row[],
   prefs: s.prefs as unknown as Row[],
   change_log: s.change_log as unknown as Row[],
 })
@@ -500,6 +524,7 @@ interface RawFile {
   facade_adjusts?: unknown[]
   meter_readings?: unknown[]
   meter_notes?: unknown[]
+  meter_days?: unknown[]
   prefs?: unknown[]
   change_log?: unknown[]
 }
@@ -582,6 +607,12 @@ function legalBackup(): RawFile {
     meter_notes: [
       { id: '6d6e6f74-0000-4000-8000-000020261007', day: '2026-10-07', note: '没开空调', created_at: '2026-10-07T12:00:00.000Z' },
       { id: '6d6e6f74-0000-4000-8000-000020261008', day: '2026-10-08', note: '😀'.repeat(100), created_at: '2026-10-08T12:00:00.000Z' },
+    ],
+    // 0019：0 度、上限 1000000（一万度）、编号 99、备注正好 100 个 emoji
+    meter_days: [
+      { id: '6d646179-0001-4000-8000-000020261201', meter: 1, day: '2026-12-01', centi_kwh: 0, note: null, created_at: '2026-12-11T00:00:00.000Z' },
+      { id: '6d646179-0002-4000-8000-000020261201', meter: 2, day: '2026-12-01', centi_kwh: 1000000, note: '😀'.repeat(100), created_at: '2026-12-11T00:00:01.000Z' },
+      { id: '6d646179-0099-4000-8000-000020261202', meter: 99, day: '2026-12-02', centi_kwh: 917, note: '开了空调', created_at: '2026-12-11T08:00:02+08:00' },
     ],
     // 0014：一项普通的、一项空串（电价没填）、一项名字正好 64 个字、值正好 200 个 emoji（按字符数算）
     prefs: [
@@ -712,6 +743,13 @@ const BAD_CASES: BadCase[] = [
   { name: '用电备注是空的', mutate: (f) => ((f.meter_notes![0] as Row).note = ''), msg: /用电备注.*1 到 100 个字/, dbRejects: true },
   { name: '用电备注的日期是 2025-02-30', mutate: (f) => ((f.meter_notes![0] as Row).day = '2025-02-30'), msg: /用电备注.*这一天不存在/, dbRejects: true },
   // 0014 参数
+  { name: '每日用电的电表编号是 0（check meter between 1 and 99）', mutate: (f) => ((f.meter_days![0] as Row).meter = 0), msg: /每日用电.*电表编号/, dbRejects: true },
+  { name: '每日用电的电表编号是 100', mutate: (f) => ((f.meter_days![0] as Row).meter = 100), msg: /每日用电.*电表编号/, dbRejects: true },
+  { name: '每日用电 1000001（check centi_kwh between 0 and 1000000）', mutate: (f) => ((f.meter_days![0] as Row).centi_kwh = 1000001), msg: /每日用电.*用电量/, dbRejects: true },
+  { name: '每日用电是负的', mutate: (f) => ((f.meter_days![0] as Row).centi_kwh = -1), msg: /每日用电.*用电量/, dbRejects: true },
+  { name: '每日用电的备注是空串（check note is null or between 1 and 100）', mutate: (f) => ((f.meter_days![0] as Row).note = ''), msg: /每日用电.*1 到 100 个字/, dbRejects: true },
+  { name: '每日用电的备注 101 个字', mutate: (f) => ((f.meter_days![0] as Row).note = '字'.repeat(101)), msg: /每日用电.*1 到 100 个字/, dbRejects: true },
+  { name: '每日用电的日期是 2025-02-30', mutate: (f) => ((f.meter_days![0] as Row).day = '2025-02-30'), msg: /每日用电.*这一天不存在/, dbRejects: true },
   { name: '参数的值 201 个字（check char_length(value) <= 200）', mutate: (f) => ((f.prefs![0] as Row).value = '字'.repeat(201)), msg: /参数.*不超过 200 个字/, dbRejects: true },
   { name: '参数的名字是空的（check char_length(key) between 1 and 64）', mutate: (f) => ((f.prefs![0] as Row).key = ''), msg: /参数.*1 到 64 个字/, dbRejects: true },
   { name: '参数的名字 65 个字', mutate: (f) => ((f.prefs![0] as Row).key = '键'.repeat(65)), msg: /参数.*1 到 64 个字/, dbRejects: true },
@@ -746,6 +784,7 @@ describe('落地前校验：凡是通过的都能真的导进去', () => {
     expect(await count(db, 'facade_adjusts')).toBe(2)
     expect(await count(db, 'meter_readings')).toBe(3)
     expect(await count(db, 'prefs')).toBe(3)
+    expect(await count(db, 'meter_days')).toBe(3)
 
     const back = await exportBackup(db)
     expect(byId(back.accounts)).toEqual(byId(snap.accounts as unknown as Row[]))
@@ -756,6 +795,7 @@ describe('落地前校验：凡是通过的都能真的导进去', () => {
     expect(isoMr(back.meter_readings!)).toEqual(isoMr(snap.meter_readings as unknown as Row[]))
     const isoPf = (rows: Row[]) => byId(rows).map((r) => ({ ...r, updated_at: new Date(r.updated_at as string).toISOString() }))
     expect(isoPf(back.prefs!)).toEqual(isoPf(snap.prefs as unknown as Row[]))
+    expect(isoTx(back.meter_days!)).toEqual(isoTx(snap.meter_days as unknown as Row[]))
   })
 
   it('金额边界逐个核对：1 分、上限、负数校准、0 元校准都不能变样', async () => {
@@ -819,6 +859,7 @@ describe('落地前校验：凡是通过的都能真的导进去', () => {
       facade_adjusts: iso(snap.facade_adjusts),
       meter_readings: iso(snap.meter_readings!).map((m) => ({ ...m, read_at: new Date(m.read_at as string).toISOString() })),
       meter_notes: iso(snap.meter_notes!),
+      meter_days: iso(snap.meter_days!),
       prefs: snap.prefs!.map((p) => ({ ...p, updated_at: new Date(p.updated_at as string).toISOString() })),
       change_log: snap.change_log!.map((e) => ({ ...e, at: new Date(e.at as string).toISOString() })),
     }

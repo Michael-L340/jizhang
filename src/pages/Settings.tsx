@@ -6,8 +6,7 @@ import { Sheet } from '../components/Sheet'
 import { changePassword, friendlyError } from '../lib/api'
 import { backupHealth, backupLine, CACHE_WARN_RATIO } from '../lib/backup'
 import { backupFilename, buildCsv, buildJson, exportTrustworthy, parseImport, readExportMeta, shareOrDownload, STALE_EXPORT_WARNING } from '../lib/csv'
-import { fmtIsoZh, nowIso, today } from '../lib/date'
-import { fmtReading, sortReadings } from '../lib/meter'
+import { fmtDateZh, fmtIsoZh, nowIso, today } from '../lib/date'
 import { changedCount } from '../lib/prefs'
 import { checkForUpdate, hardReload } from '../lib/sw'
 import { RestoreFailed, useStore } from '../lib/store'
@@ -71,15 +70,16 @@ export function Settings() {
   const facade_adjusts = useStore((st) => st.facade_adjusts)
   const meter_readings = useStore((st) => st.meter_readings)
   const meter_notes = useStore((st) => st.meter_notes)
+  const meter_days = useStore((st) => st.meter_days)
   const prefs = useStore((st) => st.prefs)
   const change_log = useStore((st) => st.change_log)
   // 「参数」那一行的副标题：最常看的那一项 + 改过几项
   const prefsChanged = changedCount(prefs)
-  // 「生活」那组里用电记录的副标题：电表上次读数
-  const lastMeter = useMemo(() => sortReadings(meter_readings).at(-1), [meter_readings])
+  // 「生活」那组里用电记录的副标题：记到哪天（2026-12-11 起按天记）
+  const lastPowerDay = useMemo(() => meter_days.reduce<string | null>((a, d) => (a === null || d.day > a ? d.day : a), null), [meter_days])
   const snapshot = useMemo(
-    () => ({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log }),
-    [accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log],
+    () => ({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, meter_days, prefs, change_log }),
+    [accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, meter_days, prefs, change_log],
   )
   // 外页面导出的 CSV 只有外页面那本账（藏掉的、校准行都不在）：导出不能成为绕过外页面的口子
   const csvSnapshot = useMemo(() => ({ ...snapshot, transactions: outerList(transactions, accounts, mode) }), [snapshot, transactions, accounts, mode])
@@ -196,6 +196,11 @@ export function Settings() {
           snap = { ...snap, meter_notes }
           warn.push(`此备份不含用电备注；现有${meter_notes.length}条备注保留不变。`)
         }
+        // 0019 之前的备份没有每天用量这一节，同理原样保留
+        if (!/"meter_days"\s*:/.test(text) && meter_days.length) {
+          snap = { ...snap, meter_days }
+          warn.push(`此备份不含每日用电；现有${meter_days.length}条记录保留不变。`)
+        }
         // 0014 之前的备份没有参数这一节，同理原样保留
         if (!/"prefs"\s*:/.test(text) && prefs.length) {
           snap = { ...snap, prefs }
@@ -209,8 +214,8 @@ export function Settings() {
         // 但恢复完它们会补传上去，结果是「备份 + 这几笔」，得先说清楚，不能让人以为恢复完就是备份原样。
         if (outboxCount > 0) warn.push(`注意：有${outboxCount}笔未上传，恢复后会自动上传，最终结果为「备份文件+这${outboxCount}笔」，而非备份原样。`)
         const ok = window.confirm(
-          `整库恢复会先删除云端现有的${accounts.length}个账户、${categories.length}个分类、${csvSnapshot.transactions.length}条流水、${meter_readings.length}条电表读数，` +
-            `再按此文件重建为${snap.accounts.length}个账户、${snap.categories.length}个分类、${snap.transactions.length}条流水、${snap.meter_readings.length}条电表读数。\n\n` +
+          `整库恢复会先删除云端现有的${accounts.length}个账户、${categories.length}个分类、${csvSnapshot.transactions.length}条流水、${meter_readings.length}条电表读数、${meter_days.length}条每日用电，` +
+            `再按此文件重建为${snap.accounts.length}个账户、${snap.categories.length}个分类、${snap.transactions.length}条流水、${snap.meter_readings.length}条电表读数、${snap.meter_days.length}条每日用电。\n\n` +
             (warn.length ? `${warn.join('\n\n')}\n\n` : '') +
             '文件已逐条校验通过。中途断网会自动回退到操作前状态。\n\n请确认备份文件已妥善保存。是否继续？',
         )
@@ -331,7 +336,7 @@ export function Settings() {
       </Group>
 
       <Group title="生活">
-        <Item icon="⚡" label="用电记录" hint={lastMeter ? `上次读数${fmtReading(lastMeter.centi_kwh)} · ${fmtIsoZh(lastMeter.read_at)}` : '暂无记录'} onClick={() => nav('/power')} />
+        <Item icon="⚡" label="用电记录" hint={lastPowerDay ? `记到${fmtDateZh(lastPowerDay, false)}` : '暂无记录'} onClick={() => nav('/power')} />
         {/* 设置 → 参数（2026-11-09，用户看效果图选「甲 · 单独一页」：以后参数会越来越多，设置页只多这一行）。和里外页面无关，两边一样 */}
         <Item icon="🎚️" label="参数" hint={prefsChanged ? `已修改${prefsChanged}项` : '全部默认'} onClick={() => nav('/params')} />
         {/* 修改和删除记录（0017，用户 2026-12-10）：最近二十次，能恢复 / 改回 */}

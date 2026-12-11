@@ -1,6 +1,6 @@
 // ★ 全项目唯一接触 Supabase 的文件。换数据库只改这里。
 // 对外只暴露业务函数；金额在这里完成 分 ↔ numeric 的转换。
-import type { Account, Category, CatKind, ChangeEntry, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction, TxType } from '../types'
+import type { Account, Category, CatKind, ChangeEntry, FacadeAdjust, MeterDay, MeterNote, MeterReading, Pref, Snapshot, Transaction, TxType } from '../types'
 import type { BackupStatus } from './backup'
 import { centsFromDb, centsToDb } from './money'
 import { supabase } from './supabase'
@@ -61,6 +61,12 @@ function rowToMr(r: MrRow): MeterReading {
 
 /** 0013：用电每日备注。day 是 date 列，PostgREST 给回来就是 YYYY-MM-DD，原样收 */
 const MN_COLS = 'id,day,note,created_at'
+
+/** 0019：用电每天用量。meter 是 smallint、centi_kwh 是 integer，PostgREST 给回来就是数；note 可空 */
+const MD_COLS = 'id,meter,day,centi_kwh,note,created_at'
+function rowToMd(r: MeterDay): MeterDay {
+  return { id: r.id, meter: Number(r.meter), day: r.day, centi_kwh: Number(r.centi_kwh), note: r.note ?? null, created_at: r.created_at }
+}
 
 /** 0014：设置 → 参数，一项一行。value 是文字，原样收（每一项自己解析，见 prefs.ts） */
 const PF_COLS = 'id,key,value,updated_at'
@@ -228,6 +234,17 @@ export async function fetchAll(signal?: AbortSignal): Promise<Snapshot> {
     if (data.length < PAGE) break
     after = (data[data.length - 1] as MeterNote).id
   }
+  // 每天用量：一块表一年 366 行，按 id 翻页
+  const meter_days: MeterDay[] = []
+  for (let after = ''; ; ) {
+    // 第一页不加 gt：id 是 uuid，`id > ''` 会被数据库拒（v1.3.28）
+    const q = supabase.from('meter_days').select(MD_COLS).order('id').limit(PAGE)
+    const { data, error } = await withSignal(after ? q.gt('id', after) : q)
+    if (error) throw error
+    meter_days.push(...(data as MeterDay[]).map(rowToMd))
+    if (data.length < PAGE) break
+    after = (data[data.length - 1] as MeterDay).id
+  }
   // 参数就几行，但照样按 id 翻页：将来多了也不会静默截断
   const prefs: Pref[] = []
   for (let after = ''; ; ) {
@@ -251,7 +268,7 @@ export async function fetchAll(signal?: AbortSignal): Promise<Snapshot> {
   }
   // 拉的过程中登录态掉了的话，后半截是拿 anon key 拉的、是空的：整份都不能要
   await assertSession()
-  return { accounts: a.data as Account[], categories: c.data as Category[], transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log }
+  return { accounts: a.data as Account[], categories: c.data as Category[], transactions, facade_adjusts, meter_readings, meter_notes, meter_days, prefs, change_log }
 }
 
 // ---------- 流水 ----------
@@ -343,6 +360,30 @@ export async function deleteMeterNote(id: string): Promise<void> {
   if (error) throw error
 }
 
+// ---------- 用电每天用量（0019） ----------
+
+/** 整批写（按 id 覆盖）：导入、恢复失败时写回 */
+export async function upsertMeterDays(rows: MeterDay[], up: { onConflict: string; ignoreDuplicates?: boolean } = { onConflict: 'id' }): Promise<void> {
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await supabase.from('meter_days').upsert(rows.slice(i, i + 500), up)
+    if (error) throw error
+  }
+}
+
+/** 记一块表一天用了多少。id 由「表 + 日期」推出，同一天再记 = 覆盖同一行 */
+export async function saveMeterDay(d: MeterDay): Promise<void> {
+  await assertSession()
+  const { error } = await supabase.from('meter_days').upsert(d, { onConflict: 'id' })
+  if (error) throw error
+}
+
+/** 删一天。云端没有这行是空操作、不报错 */
+export async function deleteMeterDay(id: string): Promise<void> {
+  await assertSession()
+  const { error } = await supabase.from('meter_days').delete().eq('id', id)
+  if (error) throw error
+}
+
 // ---------- 设置 → 参数（0014） ----------
 
 /** 整批写参数（按 id 覆盖）：导入、恢复失败时写回 */
@@ -422,7 +463,7 @@ export async function updateAccount(id: string, patch: Partial<Pick<Account, 'na
  * - meter_readings（0011）和别的表没有外键，放哪儿都删得掉；它排第一句，
  *   所以 step === 'meter_readings' 就是「第一句就失败，云端一行没动」。
  * - meter_notes（0013）也没有外键，排第二句（别抢第一句：store 靠 'meter_readings' 认「一行没动」）。
- * - prefs（0014）也没有外键，排第三句；change_log（0017）同理，排第四句。
+ * - prefs（0014）也没有外键，排第三句；change_log（0017）同理，排第四句；meter_days（0019）同理，排第五句。
  * - facade_adjusts.account_id 是 on delete restrict，必须在删账户之前删。
  * - transactions.account_id / category_id 都是 on delete restrict，先删账户或分类会被拒绝。
  * - categories.parent_id 也是 restrict，只删一级、留着二级同样会被拒绝。
@@ -449,6 +490,8 @@ export async function wipeAll(): Promise<void> {
   if (pf.error) wipeFailed('prefs', pf.error)
   const cl = await supabase.from('change_log').delete().not('id', 'is', null)
   if (cl.error) wipeFailed('change_log', cl.error)
+  const md = await supabase.from('meter_days').delete().not('id', 'is', null)
+  if (md.error) wipeFailed('meter_days', md.error)
   const fa = await supabase.from('facade_adjusts').delete().not('id', 'is', null)
   if (fa.error) wipeFailed('facade_adjusts', fa.error)
   const tx = await supabase.from('transactions').delete().not('id', 'is', null)
@@ -468,7 +511,7 @@ export async function wipeAll(): Promise<void> {
  * 这几个删除不是一个事务，别的 step 都意味着已经删掉了一部分——
  * 包括 'facade_adjusts'：0011 之前它是第一句，现在它失败时电表读数已经删掉了，要回滚。
  */
-export type WipeStep = 'meter_readings' | 'meter_notes' | 'prefs' | 'change_log' | 'facade_adjusts' | 'transactions' | 'child_categories' | 'root_categories' | 'accounts'
+export type WipeStep = 'meter_readings' | 'meter_notes' | 'prefs' | 'change_log' | 'meter_days' | 'facade_adjusts' | 'transactions' | 'child_categories' | 'root_categories' | 'accounts'
 export interface WipeFailure extends Error {
   step: WipeStep
 }
@@ -504,6 +547,7 @@ export async function importAll(snap: Snapshot, opts: { onlyNew?: boolean } = {}
   // 电表读数和谁都没有外键，放哪儿都行；centi_kwh 本来就是整数，不过换算
   await upsertMeterReadings(snap.meter_readings, up)
   await upsertMeterNotes(snap.meter_notes, up)
+  await upsertMeterDays(snap.meter_days, up)
   await upsertPrefs(snap.prefs, up)
   await upsertChangeLog(snap.change_log, up)
   const parents = snap.categories.filter((c) => !c.parent_id)

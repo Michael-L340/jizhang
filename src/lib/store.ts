@@ -1,15 +1,15 @@
 // 全局状态。页面只从这里读数据、只调这里的动作；这里是唯一调用 api.ts 的地方。
 import { useMemo } from 'react'
 import { create } from 'zustand'
-import type { Account, CatKind, Category, ChangeEntry, ChangeItem, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
+import type { Account, CatKind, Category, ChangeEntry, ChangeItem, FacadeAdjust, MeterDay, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
 import * as api from './api'
 // 助手弹层要用的类型和错误（页面、组件不许直接碰 api.ts，从这里拿）
 export { AssistantError, type AssistantMsg, type AssistantReply } from './api'
 import { CACHE_LIMIT_BYTES, cacheBytes, IDB_LIMIT_BYTES, type BackupStatus } from './backup'
-import { CL_OUTBOX_KEY, dropLegacy, LEDGER_KEY, MN_OUTBOX_KEY, MR_OUTBOX_KEY, PF_OUTBOX_KEY, readLedger, readOutboxDump, removeLedger, removeOutboxDump, storageQuota, writeLedger, writeOutboxDump, type Backend } from './cache'
+import { CL_OUTBOX_KEY, dropLegacy, LEDGER_KEY, MD_OUTBOX_KEY, MN_OUTBOX_KEY, MR_OUTBOX_KEY, PF_OUTBOX_KEY, readLedger, readOutboxDump, removeLedger, removeOutboxDump, storageQuota, writeLedger, writeOutboxDump, type Backend } from './cache'
 import { nowIso } from './date'
 import { applyPending, DELETED, type Pending } from './pending'
-import { packOutbox, unpackClOutbox, unpackMnOutbox, unpackMrOutbox, unpackOutbox, unpackPfOutbox, type Outbox, type OutboxDump } from './outbox'
+import { packOutbox, unpackClOutbox, unpackMdOutbox, unpackMnOutbox, unpackMrOutbox, unpackOutbox, unpackPfOutbox, type Outbox, type OutboxDump } from './outbox'
 import { parsePrice, PRICE_KEY } from './meter'
 import { PRICE_PREF, pricePref, prefRow } from './prefs'
 import { INNER_TTL_MS, type Mode } from './facade'
@@ -45,6 +45,8 @@ function parseCache(raw: string | null): Cache | null {
       meter_readings: Array.isArray(c.meter_readings) ? c.meter_readings : [],
       // 0013 之前写的缓存没有用电备注，同上
       meter_notes: Array.isArray(c.meter_notes) ? c.meter_notes : [],
+      // 0019 之前写的缓存没有每天用量，同上
+      meter_days: Array.isArray(c.meter_days) ? c.meter_days.map((d: MeterDay) => ({ ...d, note: d.note ?? null })) : [],
       // 0014 之前写的缓存没有参数，同上（没有就是全按默认）
       prefs: Array.isArray(c.prefs) ? c.prefs : [],
       // 0017 之前写的缓存没有修改和删除记录，同上
@@ -89,6 +91,7 @@ function serializeCache(s: Snapshot): string {
     facade_adjusts: s.facade_adjusts,
     meter_readings: s.meter_readings,
     meter_notes: s.meter_notes,
+    meter_days: s.meter_days,
     prefs: s.prefs,
     change_log: s.change_log,
     at: nowIso(),
@@ -184,6 +187,9 @@ export interface State extends Snapshot {
   /** 写 / 改一天的用电备注（0013）。和读数同一套：先写云端，没网进队列（2026-10-16「云端 + 本地」） */
   saveMeterNote: (n: MeterNote) => Promise<boolean>
   removeMeterNote: (id: string) => Promise<boolean>
+  /** 0019：记一块表一天用了多少（id 由表 + 日期推出，再记一次 = 改） */
+  saveMeterDay: (d: MeterDay) => Promise<boolean>
+  removeMeterDay: (id: string) => Promise<boolean>
   /** 设置 → 参数里改一项（0014）。和用电备注同一套：先写云端，没网 / 网太慢进队列 */
   savePref: (p: Pref) => Promise<boolean>
   /** 删掉一项 = 回到默认（「恢复默认」） */
@@ -235,11 +241,13 @@ const pendingCat: Pending<Category> = new Map()
 const pendingFa: Pending<FacadeAdjust> = new Map()
 const pendingMr: Pending<MeterReading> = new Map()
 const pendingMn: Pending<MeterNote> = new Map()
+const pendingMd: Pending<MeterDay> = new Map()
 const pendingPf: Pending<Pref> = new Map()
 const pendingCl: Pending<ChangeEntry> = new Map()
 // 用电那两张、参数的「哪次同步之后才能退休」编号（settle / retirePatches，见下面流水那几张的说明）
 const settledMr = new Map<string, number>()
 const settledMn = new Map<string, number>()
+const settledMd = new Map<string, number>()
 const settledPf = new Map<string, number>()
 const settledCl = new Map<string, number>()
 
@@ -255,7 +263,7 @@ const outboxTx: Outbox = new Map()
  */
 interface Side<T extends { id: string }> {
   /** state 里那一节 */
-  key: 'meter_readings' | 'meter_notes' | 'prefs' | 'change_log'
+  key: 'meter_readings' | 'meter_notes' | 'meter_days' | 'prefs' | 'change_log'
   /** localStorage 的键 */
   storage: string
   /** 待传队列 */
@@ -310,6 +318,24 @@ const mnSide: Side<MeterNote> = {
   rejected: '有1条备注上传被拒绝',
 }
 
+/** 用电每天用量（0019，2026-12-11）：和读数一样算「N 笔没上传」 */
+const mdSide: Side<MeterDay> = {
+  key: 'meter_days',
+  storage: MD_OUTBOX_KEY,
+  q: new Map(),
+  pending: pendingMd,
+  settled: settledMd,
+  onDisk: true,
+  late: new Map(),
+  unpack: unpackMdOutbox,
+  put: (v) => api.saveMeterDay(v),
+  del: (id) => api.deleteMeterDay(id),
+  what: '用电',
+  failPut: '记录用电失败',
+  failDel: '删除用电失败',
+  rejected: '有1条用电记录上传被拒绝',
+}
+
 const pfSide: Side<Pref> = {
   key: 'prefs',
   storage: PF_OUTBOX_KEY,
@@ -348,10 +374,11 @@ const clSide: Side<ChangeEntry> = {
   rejected: '有1条修改记录上传被拒绝',
 }
 
-/** 对四张表各做一遍（泛型函数不能直接吃联合类型，所以这么转一手） */
+/** 对五张表各做一遍（泛型函数不能直接吃联合类型，所以这么转一手） */
 function eachSide(f: <T extends { id: string }>(s: Side<T>) => void): void {
   f(mrSide)
   f(mnSide)
+  f(mdSide)
   f(pfSide)
   f(clSide)
 }
@@ -363,7 +390,7 @@ function rowsOf<T extends { id: string }>(st: State, s: Side<T>): T[] {
 
 /** 首页、设置页「N 笔没上传」：流水、读数、备注、参数加起来（参数也算：退出登录前要拦，不然改的那项就丢了） */
 function outboxSize(): number {
-  return outboxTx.size + mrSide.q.size + mnSide.q.size + pfSide.q.size
+  return outboxTx.size + mrSide.q.size + mnSide.q.size + mdSide.q.size + pfSide.q.size
 }
 
 /**
@@ -431,6 +458,11 @@ function retirePatches(my: number): void {
     if (g >= my) continue
     pendingMn.delete(id)
     settledMn.delete(id)
+  }
+  for (const [id, g] of settledMd) {
+    if (g >= my) continue
+    pendingMd.delete(id)
+    settledMd.delete(id)
   }
   for (const [id, g] of settledPf) {
     if (g >= my) continue
@@ -535,7 +567,7 @@ async function sendWithin(late: Map<string, Promise<void>>, id: string, p: Promi
 /** 队列最近一次落盘成功了没有。老缓存（里面包着一份队列）只在它为真时才许删 */
 let outboxOnDisk = true
 function noteOutboxUnsaved(): void {
-  const unsaved = !outboxOnDisk || !mrSide.onDisk || !mnSide.onDisk || !pfSide.onDisk
+  const unsaved = !outboxOnDisk || !mrSide.onDisk || !mnSide.onDisk || !mdSide.onDisk || !pfSide.onDisk
   if (useStore.getState().outboxUnsaved !== unsaved) useStore.setState({ outboxUnsaved: unsaved })
 }
 
@@ -930,6 +962,7 @@ export const useStore = create<State>((set, get) => ({
   facade_adjusts: [],
   meter_readings: [],
   meter_notes: [],
+  meter_days: [],
   prefs: [],
   change_log: [],
   auth: 'loading',
@@ -978,6 +1011,7 @@ export const useStore = create<State>((set, get) => ({
         facade_adjusts: cache?.facade_adjusts ?? [],
         meter_readings: applyPending(cache?.meter_readings ?? [], mrSide.q),
         meter_notes: applyPending(cache?.meter_notes ?? [], mnSide.q),
+        meter_days: applyPending(cache?.meter_days ?? [], mdSide.q),
         prefs: applyPending(cache?.prefs ?? [], pfSide.q),
         change_log: applyPending(cache?.change_log ?? [], clSide.q),
         lastSync: cache?.at ?? null,
@@ -1036,6 +1070,7 @@ export const useStore = create<State>((set, get) => ({
         facade_adjusts: applyPending(snap.facade_adjusts, pendingFa),
         meter_readings: applyPending(applyPending(snap.meter_readings, pendingMr), mrSide.q),
         meter_notes: applyPending(applyPending(snap.meter_notes, pendingMn), mnSide.q),
+        meter_days: applyPending(applyPending(snap.meter_days, pendingMd), mdSide.q),
         prefs: applyPending(applyPending(snap.prefs, pendingPf), pfSide.q),
         change_log: applyPending(applyPending(snap.change_log, pendingCl), clSide.q),
       }
@@ -1119,6 +1154,7 @@ export const useStore = create<State>((set, get) => ({
       // 电表读数、用电备注、参数：同一套（按 id 覆盖写入，传几次都是同一条）。前面断了，后面这轮都不试
       if (!stopped) stopped = !(await flushSide(mrSide))
       if (!stopped) stopped = !(await flushSide(mnSide))
+      if (!stopped) stopped = !(await flushSide(mdSide))
       if (!stopped) stopped = !(await flushSide(pfSide))
       if (!stopped) await flushSide(clSide)
     } finally {
@@ -1137,9 +1173,9 @@ export const useStore = create<State>((set, get) => ({
       persistTimer = null
       // 冷启动没读出缓存、又还没同步成功过：内存里是白纸，写下去会盖掉本机那份好的
       if (!ledgerTrusted) return
-      const { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log } = get()
+      const { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, meter_days, prefs, change_log } = get()
       // 序列化在这里同步做（现读 state），落盘是异步的；多次写入由 cache.ts 排成一队，后写的后落地
-      const json = serializeCache({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log })
+      const json = serializeCache({ accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, meter_days, prefs, change_log })
       const gen = cacheGen
       const my = ++writeSeq
       writeLedger(json, { dropLegacy: outboxOnDisk }).then(
@@ -1188,6 +1224,7 @@ export const useStore = create<State>((set, get) => ({
     pendingFa.clear()
     pendingMr.clear()
     pendingMn.clear()
+    pendingMd.clear()
     pendingPf.clear()
     pendingCl.clear()
     settledTx.clear()
@@ -1195,6 +1232,7 @@ export const useStore = create<State>((set, get) => ({
     settledFa.clear()
     settledMr.clear()
     settledMn.clear()
+    settledMd.clear()
     settledPf.clear()
     settledCl.clear()
     group = null
@@ -1232,7 +1270,7 @@ export const useStore = create<State>((set, get) => ({
     // 退出登录之后别有个定时器还挂在那儿。
     cancelRetry()
     retryAt = 0
-    set({ auth: 'out', accounts: [], categories: [], transactions: [], facade_adjusts: [], meter_readings: [], meter_notes: [], prefs: [], change_log: [], loaded: false, lastSync: null, cacheBytes: 0, cacheDegraded: false, syncFailed: false, syncError: null, syncRetrying: false, syncing: false, syncingSince: null, backup: null, backupFailed: false, outboxCount: 0, outboxUnsaved: false })
+    set({ auth: 'out', accounts: [], categories: [], transactions: [], facade_adjusts: [], meter_readings: [], meter_notes: [], meter_days: [], prefs: [], change_log: [], loaded: false, lastSync: null, cacheBytes: 0, cacheDegraded: false, syncFailed: false, syncError: null, syncRetrying: false, syncing: false, syncingSince: null, backup: null, backupFailed: false, outboxCount: 0, outboxUnsaved: false })
   },
 
   /**
@@ -1521,6 +1559,8 @@ export const useStore = create<State>((set, get) => ({
   },
   saveMeterNote: (n) => writeSide(mnSide, n.id, n),
   removeMeterNote: (id) => writeSide(mnSide, id, DELETED),
+  saveMeterDay: (d) => writeSide(mdSide, d.id, d),
+  removeMeterDay: (id) => writeSide(mdSide, id, DELETED),
   savePref: (p) => writeSide(pfSide, p.id, p),
   removePref: (id) => writeSide(pfSide, id, DELETED),
 
@@ -1545,11 +1585,12 @@ export const useStore = create<State>((set, get) => ({
       facade_adjusts: get().facade_adjusts,
       meter_readings: get().meter_readings,
       meter_notes: get().meter_notes,
+      meter_days: get().meter_days,
       prefs: get().prefs,
       change_log: get().change_log,
     }
     // 电表读数、用电备注、参数也算：只记过电表、没记过账的话，失败时同样要写回去，否则「已经退回操作前的样子」是假话
-    const hadData = before.accounts.length > 0 || before.categories.length > 0 || before.transactions.length > 0 || before.meter_readings.length > 0 || before.meter_notes.length > 0 || before.prefs.length > 0
+    const hadData = before.accounts.length > 0 || before.categories.length > 0 || before.transactions.length > 0 || before.meter_readings.length > 0 || before.meter_notes.length > 0 || before.meter_days.length > 0 || before.prefs.length > 0
     try {
       await api.wipeAll()
       await api.importAll(snap)
@@ -1571,6 +1612,14 @@ export const useStore = create<State>((set, get) => ({
         if (before.meter_notes.length) {
           try {
             await api.upsertMeterNotes(before.meter_notes)
+          } catch {
+            /* 同上 */
+          }
+        }
+        // 每天用量排在第五句删，同上
+        if (before.meter_days.length) {
+          try {
+            await api.upsertMeterDays(before.meter_days)
           } catch {
             /* 同上 */
           }

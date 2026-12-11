@@ -9,10 +9,11 @@
 // 只收范围内的整数，填坏了不改值。电价是输入框，可以不填。
 
 import { parsePrice } from './meter'
+import { parseMeters, type MeterSpec } from './powerDays'
 import type { Pref } from '../types'
 
 export type NumPrefKey = 'power.avgDays' | 'power.hourDays' | 'power.weekdayWeeks' | 'power.usageDays' | 'power.usageSegs'
-export type PrefKey = NumPrefKey | 'power.price' | 'credit.byRepay' | 'credit.interestCat'
+export type PrefKey = NumPrefKey | 'power.price' | 'power.meters' | 'credit.byRepay' | 'credit.interestCat'
 
 export interface NumPrefSpec {
   key: NumPrefKey
@@ -29,6 +30,8 @@ export interface NumPrefSpec {
   /** 参数页上的名字和一行小字 */
   name: string
   sub: string
+  /** 留在登记表里、参数页不再列（2026-12-11 用电改成按天记，没有钟点了：id 不能删，删了云端那行成孤儿） */
+  retired?: true
 }
 
 export const NUM_PREFS: readonly NumPrefSpec[] = [
@@ -46,11 +49,12 @@ export const NUM_PREFS: readonly NumPrefSpec[] = [
     pre: '近',
     unit: '天',
     name: '日均统计天数',
-    sub: '用于首页、「今天」卡、日用量均线和本月预计',
+    sub: '用于首页、日均、均线和本月预计',
   },
   {
     key: 'power.hourDays',
     id: '70726566-0000-4000-8000-000000000002',
+    retired: true,
     def: 30,
     min: 1,
     max: 365,
@@ -127,6 +131,19 @@ export const BY_REPAY_PREF = { key: 'credit.byRepay', id: '70726566-0000-4000-80
 /** 开了甲以后，多付的利息 / 手续费整笔算到哪个支出分类（分类 id）；'' / 没有 / 分类不在了 = 按比例算进那几单 */
 export const INTEREST_CAT_PREF = { key: 'credit.interestCat', id: '70726566-0000-4000-8000-000000000008' } as const
 
+/**
+ * 用电：有几块表、各叫什么、各按什么计价（2026-12-11，用户：「两个账户」「A室 B室」「深圳市居民用电」）。
+ * value 是 JSON（powerDays.serializeMeters）。没有这一行 = 一块「电表」：以前填过电价就按那个单价算（上线那一刻界面上的钱不变），没填过按深圳阶梯。
+ */
+export const METERS_PREF = { key: 'power.meters', id: '70726566-0000-4000-8000-000000000009' } as const
+
+export function metersOf(prefs: readonly Pref[]): MeterSpec[] {
+  const row = rowOf(prefs, METERS_PREF.id)
+  if (row) return parseMeters(row.value)
+  const price = pricePref(prefs)
+  return parseMeters(undefined).map((m) => (price ? { ...m, pricing: { kind: 'flat' as const, price } } : m))
+}
+
 export function byRepayOn(prefs: readonly Pref[]): boolean {
   return rowOf(prefs, BY_REPAY_PREF.id)?.value !== '0'
 }
@@ -165,7 +182,7 @@ export function numPref(prefs: readonly Pref[], key: NumPrefKey): number {
 
 /** 改过（和默认不一样）的有几项，设置页那一行的副标题用 */
 export function changedCount(prefs: readonly Pref[]): number {
-  return NUM_PREFS.filter((s) => numPref(prefs, s.key) !== s.def).length
+  return NUM_PREFS.filter((s) => !s.retired && numPref(prefs, s.key) !== s.def).length
 }
 
 /** 胶囊上的字；不是常用值就是 null（那格「自定义」上写这个数） */

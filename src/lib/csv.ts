@@ -1,5 +1,5 @@
 // 导出 / 导入。导出优先走系统分享（iOS 主屏 App 里 <a download> 不可靠）。
-import type { Account, Category, ChangeEntry, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
+import type { Account, Category, ChangeEntry, FacadeAdjust, MeterDay, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
 import { migrateFacade } from './facade'
 import { fmtYuan } from './money'
 import { TX_TYPE_LABEL } from '../types'
@@ -71,6 +71,8 @@ export interface ExportFile {
   meter_readings?: MeterReading[]
   /** 0013：用电每日备注。0013 之前导出的没有，按空的收。CSV 不带它 */
   meter_notes?: MeterNote[]
+  /** 0019：用电每天用量。0019 之前导出的没有，按空的收。CSV 不带它 */
+  meter_days?: MeterDay[]
   /** 0014：设置 → 参数。0014 之前导出的没有，按空的收。CSV 不带它 */
   prefs?: Pref[]
   /** 0017：修改和删除记录。0017 之前导出的没有，按空的收。CSV 不带它 */
@@ -90,6 +92,7 @@ export function buildJson(snap: Snapshot, meta?: { synced: boolean; lastSync: st
     // 键的顺序要紧：备份脚本（私有仓库）的 buildJson 也是紧跟在 facade_adjusts 后面，两边导出的文件才能逐字节对得上
     meter_readings: snap.meter_readings,
     meter_notes: snap.meter_notes,
+    meter_days: snap.meter_days,
     prefs: snap.prefs,
     change_log: snap.change_log,
   }
@@ -116,6 +119,7 @@ export function parseImport(text: string): Snapshot {
   // 电表读数同理：缺失 = 0011 之前的老文件，按空的收；有但不是数组 = 文件坏了
   if (obj.meter_readings !== undefined && !Array.isArray(obj.meter_readings)) throw new Error('不是本应用导出的 JSON 文件')
   if (obj.meter_notes !== undefined && !Array.isArray(obj.meter_notes)) throw new Error('不是本应用导出的 JSON 文件')
+  if (obj.meter_days !== undefined && !Array.isArray(obj.meter_days)) throw new Error('不是本应用导出的 JSON 文件')
   if (obj.prefs !== undefined && !Array.isArray(obj.prefs)) throw new Error('不是本应用导出的 JSON 文件')
   if (obj.change_log !== undefined && !Array.isArray(obj.change_log)) throw new Error('不是本应用导出的 JSON 文件')
   const snap = validateImport({
@@ -125,6 +129,7 @@ export function parseImport(text: string): Snapshot {
     facade_adjusts: hasFacade ? obj.facade_adjusts : [],
     meter_readings: obj.meter_readings ?? [],
     meter_notes: obj.meter_notes ?? [],
+    meter_days: obj.meter_days ?? [],
     prefs: obj.prefs ?? [],
     change_log: obj.change_log ?? [],
   })

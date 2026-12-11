@@ -7,8 +7,9 @@ import { balances, byCategory, debtOf, positiveAgg, dueNow, monthSummary, splitA
 import { fmtDateZh, fmtMonthZh, monthOf, today } from '../lib/date'
 import { outerBook } from '../lib/facade'
 import { useTabReset, useRepayOpts } from '../lib/hooks'
-import { fmtKwh, summarize } from '../lib/meter'
-import { numPref } from '../lib/prefs'
+import { fmtKwh } from '../lib/meter'
+import { homeDaily } from '../lib/powerDays'
+import { metersOf, numPref } from '../lib/prefs'
 import { fmtYuan } from '../lib/money'
 import { categoryColor } from '../lib/palette'
 import { useActiveAccounts, useStore } from '../lib/store'
@@ -38,10 +39,11 @@ export function Home() {
 
   const ym = monthOf(today())
   const sum = useMemo(() => monthSummary(otxs, ym), [otxs, ym])
-  const readings = useStore((s) => s.meter_readings)
-  // 日均看近几天在「设置 → 参数」里改（2026-11-09），和用电页同一个数
-  const avgDays = numPref(useStore((s) => s.prefs), 'power.avgDays')
-  const power = useMemo(() => (readings.length ? summarize(readings, new Date(), avgDays) : null), [readings, avgDays])
+  const meterDays = useStore((s) => s.meter_days)
+  // 日均看近几天在「设置 → 参数」里改（2026-11-09），和用电页同一个数；几块表的日均加起来（2026-12-11 按天记）
+  const prefs = useStore((s) => s.prefs)
+  const avgDays = numPref(prefs, 'power.avgDays')
+  const power = useMemo(() => (meterDays.length ? (homeDaily(meterDays, metersOf(prefs), today(), avgDays) ?? { avg: null, days: 0 }) : null), [meterDays, prefs, avgDays])
   // 余额直接是那本账加出来的：外页面下就是修饰过的数；白条两边一样，所以下面算欠款照样用它
   const bal = useMemo(() => balances(otxs, accounts), [otxs, accounts])
   // 白条：bal 里白条是负数，大数字要加回 debt 才是资产账户之和；欠款单独一行「待还 / 接下来要还」
@@ -186,11 +188,11 @@ export function Home() {
         {/* 用电入口（用户 2026-10-16：放「储蓄率之下」，和储蓄率一样带小字、日均加粗，不写「/天」，不要图标；右边只有加粗的日均（「本月约 N 度」用户说不用了））。点进用电页；和里外页面无关，两边一样 */}
         <Link to="/power" className="mt-2 flex justify-between items-baseline text-sm">
           <span className="text-muted">
-            用电{power?.avg != null ? <span className="text-[11px] ml-1.5">近 {power.avgDays} 天日均</span> : null}
+            用电{power?.avg != null ? <span className="text-[11px] ml-1.5">近 {power.days} 天日均</span> : null}
           </span>
           <span className="num">
             {power?.avg != null ? <span className="font-semibold">{fmtKwh(power.avg)}</span> : null}
-            {power?.avg != null ? ' 度 ' : power ? '— ' : '记录读数 '}
+            {power?.avg != null ? ' 度 ' : power ? '— ' : '记录用电 '}
             <span className="text-muted">›</span>
           </span>
         </Link>

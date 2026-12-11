@@ -5,14 +5,13 @@ import { AssistantButton } from '../components/AssistantButton'
 import { HelpTip } from '../components/HelpTip'
 import { Switch } from '../components/Switch'
 import { nowIso } from '../lib/date'
-import { numHint, numRowView, numToSave, PRICE_HINT, priceHint, priceText, priceToSave } from '../lib/paramsView'
-import { effectivePrice } from '../lib/powerPrice'
-import { BY_REPAY_PREF, byRepayOn, changedCount, INTEREST_CAT_PREF, interestCatOf, NUM_PREFS, numPref, PRICE_PREF, prefRow, valueLabel, type NumPrefSpec } from '../lib/prefs'
+import { numHint, numRowView, numToSave } from '../lib/paramsView'
+import { BY_REPAY_PREF, byRepayOn, changedCount, INTEREST_CAT_PREF, interestCatOf, NUM_PREFS, numPref, prefRow, valueLabel, type NumPrefSpec } from '../lib/prefs'
 import { useStore } from '../lib/store'
 
 /**
  * 设置 → 参数（2026-11-09，用户：「之后可能有很多需要更改的，可以统一管理。还是放在云上保存吧」）。
- * 现在只有「用电」一组：往回看几天的五个数 + 电价。存云端 prefs 表（lib/prefs.ts 登记表），和用电备注同一套待传队列。
+ * 「用电」一组：往回看几天的那几个数（2026-12-11 起电价跟着每块表在用电页里设，钟点那一项不再列）。存云端 prefs 表（lib/prefs.ts 登记表），和用电备注同一套待传队列。
  * 样子是用户看效果图选的「甲」：三个常用值的胶囊 + 一格「自定义」，点了出输入框；只收范围内的整数，填坏了不改值。
  * 敲字时不存，失焦或回车才存。和里外页面无关，两边一样。
  */
@@ -51,14 +50,13 @@ export function Params() {
         <div className="flex items-center gap-1.5 text-[11px] text-muted px-1 mb-1.5 tracking-wide">
           用电
           <HelpTip title="用电">
-            <p>「日均统计天数」用于首页、「今天」卡、日用量均线和本月预计。</p>
+            <p>「日均统计天数」用于首页、日均、均线和本月预计。</p>
           </HelpTip>
         </div>
         <div className="card px-4">
-          {NUM_PREFS.map((s) => (
+          {NUM_PREFS.filter((s) => !s.retired).map((s) => (
             <NumRow key={s.key} spec={s} value={numPref(prefs, s.key)} onSave={(n) => savePref(prefRow(s.id, s.key, String(n), nowIso()))} />
           ))}
-          <PriceRow price={effectivePrice(prefs)} onSave={(v) => savePref(prefRow(PRICE_PREF.id, PRICE_PREF.key, v, nowIso()))} />
         </div>
       </div>
 
@@ -160,52 +158,6 @@ function NumRow({ spec, value, onSave }: { spec: NumPrefSpec; value: number; onS
           <span className={`text-[11px] ${hint.bad ? 'text-expense' : 'text-muted'}`}>{hint.text}</span>
         </div>
       ) : null}
-    </div>
-  )
-}
-
-/** 电价：一个输入框，可以不填（清空 = 只显示度数）。失焦 / 回车才存 */
-function PriceRow({ price, onSave }: { price: number | null; onSave: (v: string) => Promise<boolean> }) {
-  const [text, setText] = useState<string | null>(null)
-  // 保存期间框里先写着新值
-  const [override, setOverride] = useState<string | null>(null)
-  const hint = text === null ? { bad: false, text: PRICE_HINT } : priceHint(text)
-
-  function commit() {
-    if (text === null) return
-    const v = priceToSave(text, price)
-    setText(null)
-    if (v === null) return
-    setOverride(v)
-    void onSave(v).finally(() => setOverride(null))
-  }
-
-  return (
-    <div className="py-3.5 border-b border-line last:border-0">
-      <div className="flex items-baseline justify-between gap-2 mb-2.5">
-        <span className="text-[15px]">电价</span>
-        <span className="text-[11px] text-muted whitespace-nowrap">选填</span>
-      </div>
-      <div className="flex items-center gap-2.5">
-        <label className="inline-flex items-center gap-1 bg-bg rounded-lg px-2.5 py-1.5 text-sm focus-within:ring-2 focus-within:ring-brand">
-          <input
-            inputMode="decimal"
-            enterKeyHint="done"
-            autoComplete="off"
-            aria-label="电价（元/度）"
-            placeholder="例：1.2"
-            className="w-16 bg-transparent text-center outline-none num placeholder:text-muted"
-            value={text ?? override ?? priceText(price)}
-            onChange={(e) => setText(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-            }}
-          />
-          <span className="text-muted">元/度</span>
-        </label>
-        <span className={`text-[11px] ${hint.bad ? 'text-expense' : 'text-muted'}`}>{hint.text}</span>
-      </div>
     </div>
   )
 }

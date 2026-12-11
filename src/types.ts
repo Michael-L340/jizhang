@@ -157,6 +157,21 @@ export interface MeterNote {
   created_at: string // ISO
 }
 
+/**
+ * 0019：用电记录按天记（2026-12-11）。一块表一天一行 = 那天用了多少（南网 App 上的日用电量，第二天才出），不是电表读数。
+ * `meter` 是电表编号（参数 power.meters 里那块表的 no，永远不改、不复用）；id 由「表 + 日期」推出（powerDays.dayIdFor），
+ * 两台手机记同一天是同一行，再记一次 = 改。`centi_kwh` 是整数 0.01 度；`note` 是那天的备注（选填，1–100 字）。
+ * 不参与里外页面。
+ */
+export interface MeterDay {
+  id: string
+  meter: number
+  day: string
+  centi_kwh: number
+  note: string | null
+  created_at: string // ISO
+}
+
 export interface Snapshot {
   accounts: Account[]
   categories: Category[]
@@ -167,6 +182,8 @@ export interface Snapshot {
   meter_readings: MeterReading[]
   /** 0013：用电每日备注。老备份文件没有这一节，按空的收（整库恢复时现在的备注原样保留） */
   meter_notes: MeterNote[]
+  /** 0019：用电每天用量。老备份文件没有这一节，按空的收（整库恢复时现在的记录原样保留） */
+  meter_days: MeterDay[]
   /** 0014：设置 → 参数。老备份文件没有这一节，按空的收（整库恢复时现在的参数原样保留） */
   prefs: Pref[]
   /** 0017：设置 → 修改和删除记录。老备份文件没有这一节，按空的收（整库恢复时现在的记录原样保留） */

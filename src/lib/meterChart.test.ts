@@ -148,10 +148,12 @@ describe('一周里哪天最费电', () => {
     expect(render(o)).toContain('<svg')
   })
 
-  it('用电页卡片的顺序是用户定的（2026-10-08）：每天用了多少度 → 一周里哪天最费电 → 什么时候最费电 → 一天里几点最费电 → 最近的读数', () => {
-    const src = readFileSync(new URL('../pages/Power.tsx', import.meta.url), 'utf8')
-    const titles = ['每天用了多少度', '一周里哪天最费电', '什么时候最费电', '一天里几点最费电', '最近的读数']
-    const idx = titles.map((t) => src.indexOf(`<span className="font-semibold">${t}</span>`))
+  it('用电页（一块表）卡片的顺序：本月阶梯 → 每天用了多少度 → 一周里哪天最费电 → 最近的记录（2026-12-11 按天记，按钟点的两张图去掉了）', () => {
+    const all = readFileSync(new URL('../pages/Power.tsx', import.meta.url), 'utf8')
+    const src = all.slice(all.indexOf('function MeterView'))
+    const titles = ['本月阶梯', '每天用了多少度', '一周里哪天最费电', '最近的记录']
+    // 最近的记录是 DayList 那张卡（定义在 MeterView 外面），在 MeterView 里看它摆在哪
+    const idx = titles.map((t) => src.indexOf(t === '最近的记录' ? '<DayList' : `<span className="font-semibold">${t}</span>`))
     for (let i = 0; i < titles.length; i++) if (idx[i] < 0) expect.fail(`找不到「${titles[i]}」这张卡`)
     for (let i = 1; i < titles.length; i++) if (idx[i] < idx[i - 1]) expect.fail(`「${titles[i]}」排在「${titles[i - 1]}」前面了`)
   })
@@ -162,7 +164,8 @@ describe('一周里哪天最费电', () => {
     for (const bad of ['PriceSheet', 'PRICE_KEY', 'localStorage', '>电价<', '最近 30 天', '最近半年', '最近 12 周', '最近 12 个月', '29 * DAY_MS', '30 * DAY_MS']) {
       if (src.includes(bad)) expect.fail(`Power.tsx 里还有「${bad}」`)
     }
-    for (const key of ['power.avgDays', 'power.hourDays', 'power.weekdayWeeks', 'power.usageDays', 'power.usageSegs']) {
+    // power.hourDays 2026-12-11 起不用了（按天记没有钟点）
+    for (const key of ['power.avgDays', 'power.weekdayWeeks', 'power.usageDays', 'power.usageSegs']) {
       if (!src.includes(`numPref(prefs, '${key}')`)) expect.fail(`Power.tsx 没读参数 ${key}`)
     }
   })
@@ -254,21 +257,13 @@ describe('什么时候最费电：放大、拖动之后，跨在可见范围边�
     expect(x0).toBeLessThan(0)
   })
 
-  it('记读数弹层：保存中点外面关不掉（网慢时关掉重记会变成两条）；10 分钟内一样的数提醒（用户 2026-10-25）', () => {
+  it('记一笔弹层：保存中点外面关不掉（网慢时关掉重记）；电表读数那句「存了两次」的提醒还在（用户 2026-10-25）', () => {
     // 变异：onClose 不看 busy → 红；去掉 dup 那句提醒 → 红
     const src = readFileSync(new URL('../pages/Power.tsx', import.meta.url), 'utf8')
-    expect(src).toContain('<Sheet open onClose={busy ? () => {} : onClose} title="记一次电表读数">')
-    // 那几句提醒 2026-11-28 搬进 meter.previewDoubt（助手的电表卡片也用）：页面要用它，它要说 dup 那句
-    expect(src).toContain('previewDoubt(p)')
+    expect(src).toContain('<Sheet open onClose={busy ? () => {} : onClose} title={`${meters.length > 1 ? meter.name : \'这天\'}用了几度`}>')
     const t = Date.parse('2026-10-25T17:54:00+08:00')
     const p = preview([{ id: 'a', read_at: new Date(t).toISOString(), centi_kwh: 100, created_at: '' }], 100, new Date(t + 15_000))!
     expect(previewDoubt(p)).toContain('刚记过一样的数，是不是存了两次？')
-  })
-
-  it('拖动、两指缩放时页面把纵轴也换掉（onRateZoom 带上 rateYAxis）', () => {
-    // 变异：onRateZoom 只换日期刻度 → 放大后纵轴还停在打开时那一段的高度，红
-    const src = readFileSync(new URL('../pages/Power.tsx', import.meta.url), 'utf8')
-    expect(src).toContain('yAxis: rateYAxis(steps, a, b)')
   })
 })
 

@@ -33,7 +33,7 @@ const fadj: FacadeAdjust = { id: F1, account_id: A1, date: '2026-09-27', cents: 
 const M1 = '66666666-6666-4666-8666-666666666666'
 const M2 = '77777777-7777-4777-8777-777777777777'
 const reading: MeterReading = { id: M1, read_at: '2026-10-03T13:40:00.000Z', centi_kwh: 339340, created_at: '2026-10-03T13:40:05.000Z' }
-const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [tx], facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
+const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [tx], facade_adjusts: [], meter_notes: [], meter_days: [], meter_readings: [], prefs: [], change_log: [] }
 
 function file(over: Record<string, unknown> = {}): string {
   return JSON.stringify({ version: 1, exported_at: '2026-09-04T00:00:00.000Z', accounts: [acc], categories: [cat], transactions: [tx], facade_adjusts: [], meter_readings: [], ...over })
@@ -84,9 +84,25 @@ describe('parseImport', () => {
   it('JSON 里电表读数紧跟在外页面校准后面——备份脚本的 buildJson 也是这个键序，两边的文件要能逐字节对上', () => {
     // 变异：把 meter_readings 挪到 transactions 前面 → 红
     const obj = JSON.parse(buildJson({ ...snap, meter_readings: [reading] }, { synced: true, lastSync: null })) as Record<string, unknown>
-    expect(Object.keys(obj)).toEqual(['version', 'exported_at', 'synced', 'last_sync', 'accounts', 'categories', 'transactions', 'facade_adjusts', 'meter_readings', 'meter_notes', 'prefs', 'change_log'])
+    expect(Object.keys(obj)).toEqual(['version', 'exported_at', 'synced', 'last_sync', 'accounts', 'categories', 'transactions', 'facade_adjusts', 'meter_readings', 'meter_notes', 'meter_days', 'prefs', 'change_log'])
     // centi_kwh 原样是整数，不过任何换算
     expect(obj.meter_readings).toEqual([reading])
+  })
+
+  it('每天用量（0019）：读得进来、写得出去；老文件没有这一节按空的收；编号、度数、备注、日期不对都拒绝', () => {
+    // 变异：parseImport 不把 meter_days 交给 validateImport → 读回来是空的，红
+    const d = { id: '6d646179-0001-4000-8000-000020261209', meter: 1, day: '2026-12-09', centi_kwh: 917, note: null, created_at: '2026-12-11T00:00:00.000Z' }
+    expect(parseImport(file({ meter_days: [d, { ...d, id: '6d646179-0002-4000-8000-000020261209', meter: 2, note: '开了空调' }] })).meter_days).toHaveLength(2)
+    expect(parseImport(file({ meter_days: [d] })).meter_days).toEqual([d])
+    expect(parseImport(file()).meter_days).toEqual([])
+    expect(JSON.parse(buildJson({ ...snap, meter_days: [d] })).meter_days).toEqual([d])
+    expect(() => parseImport(file({ meter_days: [{ ...d, meter: 0 }] }))).toThrow(/电表编号/)
+    expect(() => parseImport(file({ meter_days: [{ ...d, centi_kwh: 9.5 }] }))).toThrow(/用电量/)
+    expect(() => parseImport(file({ meter_days: [{ ...d, centi_kwh: 1000001 }] }))).toThrow(/用电量/)
+    expect(() => parseImport(file({ meter_days: [{ ...d, note: '' }] }))).toThrow(/1 到 100 个字/)
+    expect(() => parseImport(file({ meter_days: [{ ...d, day: '2026-02-30' }] }))).toThrow(/这一天不存在/)
+    expect(() => parseImport(file({ meter_days: [d, d] }))).toThrow(/重复/)
+    expect(() => parseImport(file({ meter_days: 'x' }))).toThrow('不是本应用导出的 JSON 文件')
   })
 
   it('用电备注（0013）：读得进来、写得出去；老文件没有这一节按空的收；字数超了、日期不存在都拒绝', () => {
@@ -297,7 +313,7 @@ describe('导出可不可信', () => {
 describe('CSV 里的公式注入（2026-10-08 审出来的）', () => {
   it('备注以 = + - @ 开头的，前面垫一个单引号，Excel 就当文字不当公式；带回车的加引号', () => {
     // 变异：去掉垫引号那行 → 红
-    const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [{ ...tx, note: '=HYPERLINK("http://x")' }, { ...tx, id: T2, note: '+86 打车' }, { ...tx, id: '66666666-6666-4666-8666-666666666666', note: '第一行\r第二行' }], facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
+    const snap: Snapshot = { accounts: [acc], categories: [cat], transactions: [{ ...tx, note: '=HYPERLINK("http://x")' }, { ...tx, id: T2, note: '+86 打车' }, { ...tx, id: '66666666-6666-4666-8666-666666666666', note: '第一行\r第二行' }], facade_adjusts: [], meter_notes: [], meter_days: [], meter_readings: [], prefs: [], change_log: [] }
     const csv = buildCsv(snap)
     expect(csv).toContain(',"\'=HYPERLINK(""http://x"")"')
     expect(csv).toContain(",'+86 打车,")

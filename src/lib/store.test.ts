@@ -6,9 +6,9 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import type { Category, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
+import type { Category, FacadeAdjust, MeterDay, MeterNote, MeterReading, Pref, Snapshot, Transaction } from '../types'
 import { CACHE_LIMIT_BYTES, IDB_LIMIT_BYTES } from './backup'
-import { DB_NAME, LEDGER_KEY, LEGACY_KEY, MN_OUTBOX_KEY, MR_OUTBOX_KEY, OPEN_TIMEOUT_MS, OUTBOX_KEY, PF_OUTBOX_KEY, STORE } from './cache'
+import { DB_NAME, LEDGER_KEY, LEGACY_KEY, MD_OUTBOX_KEY, MN_OUTBOX_KEY, MR_OUTBOX_KEY, OPEN_TIMEOUT_MS, OUTBOX_KEY, PF_OUTBOX_KEY, STORE } from './cache'
 import { PRICE_KEY } from './meter'
 import { PRICE_PREF, pricePref, prefRow } from './prefs'
 
@@ -29,6 +29,9 @@ const api = vi.hoisted(() => ({
   deleteMeterNote: vi.fn(),
   upsertMeterReadings: vi.fn(),
   upsertMeterNotes: vi.fn(),
+  saveMeterDay: vi.fn(),
+  deleteMeterDay: vi.fn(),
+  upsertMeterDays: vi.fn(),
   savePref: vi.fn(),
   deletePref: vi.fn(),
   upsertPrefs: vi.fn(),
@@ -207,7 +210,7 @@ function cat(id: string, over: Partial<Category> = {}): Category {
 }
 
 function snap(transactions: Transaction[] = [], categories: Category[] = []): Snapshot {
-  return { accounts: [], categories, transactions, facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
+  return { accounts: [], categories, transactions, facade_adjusts: [], meter_notes: [], meter_days: [], meter_readings: [], prefs: [], change_log: [] }
 }
 
 function fa(id: string, cents = -800000): FacadeAdjust {
@@ -418,7 +421,7 @@ describe('S2 本机缓存（账本在 IndexedDB）', () => {
     st().showToast('随便一句')
     st().persist()
     await flushed()
-    expect(Object.keys(await cached()).sort()).toEqual(['accounts', 'at', 'categories', 'change_log', 'facade_adjusts', 'meter_notes', 'meter_readings', 'prefs', 'transactions'])
+    expect(Object.keys(await cached()).sort()).toEqual(['accounts', 'at', 'categories', 'change_log', 'facade_adjusts', 'meter_days', 'meter_notes', 'meter_readings', 'prefs', 'transactions'])
   })
 
   it('缓存占用按 UTF-16 算：(键长 + 值长) × 2', async () => {
@@ -846,7 +849,7 @@ describe('同步失败留痕', () => {
 //   恢复是唯一会主动删数据的路径，顺序错一步就是删了没导回来。
 // ══════════════════════════════════════════════════════════════
 describe('导入与整库恢复', () => {
-  const snapshot: Snapshot = { accounts: [], categories: [], transactions: [tx('t1')] , facade_adjusts: [], meter_notes: [], meter_readings: [], prefs: [], change_log: [] }
+  const snapshot: Snapshot = { accounts: [], categories: [], transactions: [tx('t1')] , facade_adjusts: [], meter_notes: [], meter_days: [], meter_readings: [], prefs: [], change_log: [] }
 
   it('整库恢复必须先清空再导入，最后把界面拉到云端', async () => {
     const order: string[] = []
@@ -2461,5 +2464,78 @@ describe('储值总闸', () => {
     expect(await st().addTx(tx('u3', { date: '2026-09-08', amount: 1, account_id: null, settles: ['pp'] }))).toBe(false) // 已经扣完
     expect(await st().removeTx('u1')).toBe(true)
     expect(api.insertTx).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ══════════════════════════════════════════════════════════════
+// 2026-12-11：用电按天记（0019），和读数、备注同一套待传队列
+// ══════════════════════════════════════════════════════════════
+describe('每天用量', () => {
+  const day = (d: string, centi = 917, meter = 1): MeterDay => ({ id: `md-${meter}-${d}`, meter, day: d, centi_kwh: centi, note: null, created_at: '2026-12-11T02:00:00.000Z' })
+
+  it('有网记一天：先写云端再进 state、落缓存；同一天再记 = 改', async () => {
+    // 变异：saveMeterDay 不进 state → 红
+    api.saveMeterDay.mockResolvedValue(undefined)
+    expect(await st().saveMeterDay(day('2026-12-09'))).toBe(true)
+    expect(api.saveMeterDay).toHaveBeenCalledWith(day('2026-12-09'))
+    await st().saveMeterDay(day('2026-12-09', 1000))
+    expect(st().meter_days).toEqual([day('2026-12-09', 1000)])
+    await vi.advanceTimersByTimeAsync(600)
+    expect((await cached()).meter_days).toEqual([day('2026-12-09', 1000)])
+  })
+
+  it('没网记一天：照样显示、算「没上传」、进本机队列；同步回来的快照没有它也不冲掉；联网补传后清空', async () => {
+    // 变异：outboxSize 不数 mdSide → outboxCount 是 0，红；refresh 不叠队列 → 同步后消失，红
+    api.saveMeterDay.mockRejectedValueOnce(offline())
+    expect(await st().saveMeterDay(day('2026-12-09'))).toBe(true)
+    expect(st().outboxCount).toBe(1)
+    expect(st().toast?.msg).toMatch(/已存在本机/)
+    expect(JSON.parse(ls.map.get(MD_OUTBOX_KEY)!).entries[0][0]).toBe('md-1-2026-12-09')
+    api.saveMeterDay.mockRejectedValue(offline())
+    api.fetchAll.mockResolvedValueOnce(snap())
+    await st().refresh()
+    expect(st().meter_days.map((d) => d.day)).toEqual(['2026-12-09'])
+    api.saveMeterDay.mockResolvedValue(undefined)
+    await st().flushOutbox()
+    expect(st().outboxCount).toBe(0)
+    expect(ls.map.has(MD_OUTBOX_KEY)).toBe(false)
+  })
+
+  it('冷启动：队列从本机装回来，叠在缓存上', async () => {
+    // 变异：eachSide 不带 mdSide（init 不读 MD_OUTBOX_KEY）→ 红
+    ls.map.set(MD_OUTBOX_KEY, JSON.stringify({ at: '2026-12-11T00:00:00.000Z', entries: [['md-1-2026-12-09', day('2026-12-09')]] }))
+    await st().init()
+    expect(st().meter_days.map((d) => d.day)).toEqual(['2026-12-09'])
+    expect(st().outboxCount).toBe(1)
+  })
+
+  it('删一天：删之前就出门的那次同步落地时不许复活', async () => {
+    store.useStore.setState({ meter_days: [day('2026-12-09')] })
+    const d = deferred<Snapshot>()
+    api.fetchAll.mockReturnValueOnce(d.promise)
+    const rp = st().refresh()
+    api.deleteMeterDay.mockResolvedValueOnce(undefined)
+    expect(await st().removeMeterDay('md-1-2026-12-09')).toBe(true)
+    d.resolve({ ...snap(), meter_days: [day('2026-12-09')] })
+    await rp
+    expect(st().meter_days).toEqual([])
+  })
+
+  it('退出登录：记录和队列一起清掉', async () => {
+    api.saveMeterDay.mockRejectedValueOnce(offline())
+    await st().saveMeterDay(day('2026-12-09'))
+    api.signOut.mockResolvedValue(undefined)
+    await st().signOut()
+    expect(st().meter_days).toEqual([])
+    expect(ls.map.has(MD_OUTBOX_KEY)).toBe(false)
+    expect(st().outboxCount).toBe(0)
+  })
+
+  it('整库恢复第一句就失败：每天用量按原样写回去', async () => {
+    store.useStore.setState({ meter_days: [day('2026-12-09')] })
+    api.wipeAll.mockRejectedValueOnce(Object.assign(new Error('网络不通'), { step: 'meter_readings' }))
+    api.upsertMeterDays.mockResolvedValue(undefined)
+    await expect(st().restoreSnapshot(snap())).rejects.toThrow(/云端数据未改动/)
+    expect(api.upsertMeterDays).toHaveBeenCalledWith([day('2026-12-09')])
   })
 })

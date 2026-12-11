@@ -10,7 +10,7 @@
 // 断网时先记一笔再改两次再删掉，队列里始终只有这一个 id 的一条，补传时按最终状态
 // upsert 或 delete 即可，不用回放顺序，重复执行也不会出错（两个操作都是幂等的）。
 
-import type { ChangeEntry, MeterNote, MeterReading, Pref, Transaction } from '../types'
+import type { ChangeEntry, MeterDay, MeterNote, MeterReading, Pref, Transaction } from '../types'
 import { DELETED, type Pending } from './pending'
 
 export type Outbox = Pending<Transaction>
@@ -41,6 +41,11 @@ export function unpackMrOutbox(raw: unknown): MrOutbox {
 /** 用电每日备注的队列，规矩同上 */
 export function unpackMnOutbox(raw: unknown): Pending<MeterNote> {
   return unpackWith(raw, isMnLike)
+}
+
+/** 用电每天用量的队列（0019），规矩同上 */
+export function unpackMdOutbox(raw: unknown): Pending<MeterDay> {
+  return unpackWith(raw, isMdLike)
 }
 
 /** 设置 → 参数的队列（0014），规矩同上 */
@@ -93,6 +98,12 @@ function isMnLike(v: unknown): v is MeterNote {
   if (typeof v !== 'object' || v === null) return false
   const n = v as Partial<MeterNote>
   return typeof n.id === 'string' && typeof n.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(n.day) && typeof n.note === 'string' && n.note.length > 0 && typeof n.created_at === 'string'
+}
+
+function isMdLike(v: unknown): v is MeterDay {
+  if (typeof v !== 'object' || v === null) return false
+  const d = v as Partial<MeterDay>
+  return typeof d.id === 'string' && Number.isInteger(d.meter) && typeof d.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.day) && Number.isInteger(d.centi_kwh) && (d.note === null || typeof d.note === 'string') && typeof d.created_at === 'string'
 }
 
 /** value 可以是空串（电价「没填」就是 ''），别拿 length > 0 卡它 */

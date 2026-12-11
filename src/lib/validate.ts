@@ -13,11 +13,12 @@
 //   facade_adjusts（0010）account_id 外键、date、cents bigint、id 是 uuid 列
 //   meter_readings（0011）read_at timestamptz、centi_kwh bigint check (>= 0)、id 是 uuid 列
 //   meter_notes（0013）day date、note check (char_length between 1 and 100)、id 是 uuid 列
+//   meter_days（0019）meter smallint check (between 1 and 99)、day date、centi_kwh integer check (between 0 and 1000000)、note 可空 check (char_length between 1 and 100)、id 是 uuid 列
 //   prefs（0014）key check (char_length between 1 and 64)、value check (char_length <= 200)、updated_at timestamptz、id 是 uuid 列
 //
 // 报错必须是人话，还要指出第几条、哪个字段、什么问题：真出事那天，用户是一个人
 // 举着手机看着这句话决定下一步怎么办的。只报第一个错，报一串没人看得完。
-import type { Account, CatKind, Category, ChangeEntry, FacadeAdjust, MeterNote, MeterReading, Pref, Snapshot, Transaction, TxType } from '../types'
+import type { Account, CatKind, Category, ChangeEntry, FacadeAdjust, MeterDay, MeterNote, MeterReading, Pref, Snapshot, Transaction, TxType } from '../types'
 import { TX_TYPE_LABEL } from '../types'
 import { categoryKindOf } from './compute'
 
@@ -353,6 +354,26 @@ function readMeterNote(v: unknown, i: number): MeterNote {
   return { id: r.id as string, day: day as string, note: note as string, created_at: r.created_at as string }
 }
 
+/** 0019：用电每天用量。meter 1–99、centi_kwh 0–1000000（整数 0.01 度）、note 可空但不能是空串 */
+function readMeterDay(v: unknown, i: number): MeterDay {
+  const fail: Fail = failer(`备份文件第 ${i + 1} 条每日用电`)
+  const r = asRow(v)
+  if (!r) fail('不是一条记录，文件可能已损坏')
+  if (typeof r.id !== 'string') fail('缺少 id，文件可能已损坏')
+  if (!isUuid(r.id)) fail(`的 id「${String(r.id)}」不是合法的 UUID，数据库不接受`)
+  const meter: unknown = r.meter
+  if (!Number.isInteger(meter) || (meter as number) < 1 || (meter as number) > 99) fail(`的电表编号不对（读到 ${JSON.stringify(r.meter)}），只能是 1 到 99 的整数`)
+  const day: unknown = r.day
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) fail(`的日期格式不对（读到 ${JSON.stringify(r.day)}），应该长得像 2026-12-09`)
+  if (!isRealDate(day as string)) fail(`的日期是 ${String(day)}，这一天不存在`)
+  const n: unknown = r.centi_kwh
+  if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 1000000) fail(`的用电量不对（读到 ${JSON.stringify(r.centi_kwh)}），只能是 0 到 1000000 的整数「0.01 度」`)
+  const note: unknown = r.note ?? null
+  if (note !== null && (typeof note !== 'string' || [...note].length < 1 || [...note].length > 100)) fail('的备注要是 1 到 100 个字')
+  if (!isTimestamp(r.created_at)) fail(`的记录时间不是合法的时间（读到 ${JSON.stringify(r.created_at)}）`)
+  return { id: r.id as string, meter: meter as number, day: day as string, centi_kwh: n as number, note: note as string | null, created_at: r.created_at as string }
+}
+
 /**
  * 0014：设置 → 参数的一项。key 对应 check (char_length(key) between 1 and 64)、value 对应 check (char_length(value) <= 200)，
  * 都按字符数（不是 UTF-16 码元）算。value 可以是空串（电价「没填」）。认不认得这个 key 不管：
@@ -525,9 +546,9 @@ function checkPrefs(rows: Pref[]): void {
  * 校验并归一化一份备份文件的七张表。任何一条不合法都抛错，抛错时调用方一个字节都还没往云端发。
  * 返回的对象只含数据库真有的那几列，字段齐全（缺的按数据库默认值补），可以直接交给 importAll。
  * facade_adjusts 缺失按空处理（0010 之前的文件）；要不要按老偏移量换算，是 csv.ts parseImport 的事。
- * meter_readings 缺失按空处理（0011 之前的文件），没有什么可换算的；meter_notes 同理（0013），prefs 同理（0014）。
+ * meter_readings 缺失按空处理（0011 之前的文件），没有什么可换算的；meter_notes 同理（0013），prefs 同理（0014），meter_days 同理（0019）。
  */
-export function validateImport(raw: { accounts: unknown[]; categories: unknown[]; transactions: unknown[]; facade_adjusts?: unknown[]; meter_readings?: unknown[]; meter_notes?: unknown[]; prefs?: unknown[]; change_log?: unknown[] }): Snapshot {
+export function validateImport(raw: { accounts: unknown[]; categories: unknown[]; transactions: unknown[]; facade_adjusts?: unknown[]; meter_readings?: unknown[]; meter_notes?: unknown[]; meter_days?: unknown[]; prefs?: unknown[]; change_log?: unknown[] }): Snapshot {
   const accounts = raw.accounts.map(readAccount)
   checkAccounts(accounts)
   const categories = raw.categories.map(readCategory)
@@ -540,6 +561,12 @@ export function validateImport(raw: { accounts: unknown[]; categories: unknown[]
   checkMeterReadings(meter_readings)
   const meter_notes = (raw.meter_notes ?? []).map(readMeterNote)
   checkMeterNotes(meter_notes)
+  const meter_days = (raw.meter_days ?? []).map(readMeterDay)
+  const mdIds = new Set<string>()
+  meter_days.forEach((d, i) => {
+    if (mdIds.has(d.id)) failer(`备份文件第 ${i + 1} 条每日用电`)(`的 id 和前面某一条重复了（${d.id}）`)
+    mdIds.add(d.id)
+  })
   const prefs = (raw.prefs ?? []).map(readPref)
   checkPrefs(prefs)
   const change_log = (raw.change_log ?? []).map(readChangeEntry)
@@ -548,5 +575,5 @@ export function validateImport(raw: { accounts: unknown[]; categories: unknown[]
     if (clIds.has(e.id)) failer(`备份文件第 ${i + 1} 条修改记录`)(`的 id 和前面某一条重复了（${e.id}）`)
     clIds.add(e.id)
   })
-  return { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, prefs, change_log }
+  return { accounts, categories, transactions, facade_adjusts, meter_readings, meter_notes, meter_days, prefs, change_log }
 }

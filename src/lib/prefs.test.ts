@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AVG_DAYS, WEEKDAY_WEEKS } from './meter'
-import { BY_REPAY_PREF, byRepayOn, INTEREST_CAT_PREF, interestCatOf, changedCount, NUM_PREFS, numPref, numSpec, parseNum, PRICE_PREF, pricePref, prefRow, presetLabel, valueLabel } from './prefs'
+import { METERS_PREF, metersOf, BY_REPAY_PREF, byRepayOn, INTEREST_CAT_PREF, interestCatOf, changedCount, NUM_PREFS, numPref, numSpec, parseNum, PRICE_PREF, pricePref, prefRow, presetLabel, valueLabel } from './prefs'
 import type { Pref } from '../types'
 
 const AT = '2026-11-09T05:00:00.000Z'
@@ -9,10 +9,10 @@ const AVG = numSpec('power.avgDays')
 
 describe('参数登记表', () => {
   it('id 不重复、都是小写带横线的 uuid（登记过的 id 永远不改：改了云端那行就成了孤儿）', () => {
-    const ids = [...NUM_PREFS.map((s) => s.id), PRICE_PREF.id, BY_REPAY_PREF.id, INTEREST_CAT_PREF.id]
+    const ids = [...NUM_PREFS.map((s) => s.id), PRICE_PREF.id, BY_REPAY_PREF.id, INTEREST_CAT_PREF.id, METERS_PREF.id]
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-    const keys = [...NUM_PREFS.map((s) => s.key), PRICE_PREF.key, BY_REPAY_PREF.key, INTEREST_CAT_PREF.key]
+    const keys = [...NUM_PREFS.map((s) => s.key), PRICE_PREF.key, BY_REPAY_PREF.key, INTEREST_CAT_PREF.key, METERS_PREF.key]
     expect(new Set(keys).size).toBe(keys.length)
   })
 
@@ -93,5 +93,22 @@ describe('白条支出按还款日算（甲）', () => {
     expect(interestCatOf([row(INTEREST_CAT_PREF.id, 'pay')], cats)).toBeNull()
     expect(interestCatOf([row(INTEREST_CAT_PREF.id, 'gone')], cats)).toBeNull()
     expect(interestCatOf([], cats)).toBeNull()
+  })
+})
+
+describe('电表清单（power.meters，0009）', () => {
+  const row = (id: string, value: string) => prefRow(id, 'power.meters', value, '2026-12-11T00:00:00.000Z')
+  it('没设过：一块「电表」；以前填过电价就按那个单价（上线那一刻钱数不变），没填过按深圳阶梯', () => {
+    // 变异：没设过一律深圳阶梯 → 填过电价的人用电页的钱变了，红
+    expect(metersOf([])).toEqual([{ no: 1, name: '电表', pricing: { kind: 'sz' } }])
+    expect(metersOf([prefRow(PRICE_PREF.id, 'power.price', '0.68', '2026-12-11T00:00:00.000Z')])).toEqual([{ no: 1, name: '电表', pricing: { kind: 'flat', price: 0.68 } }])
+    expect(metersOf([prefRow(PRICE_PREF.id, 'power.price', '', '2026-12-11T00:00:00.000Z')])[0].pricing).toEqual({ kind: 'sz' })
+  })
+  it('设过就按设的，电价那一项不再管', () => {
+    const v = '[{"n":1,"name":"A室","p":"sz"},{"n":2,"name":"B室","p":"sz"}]'
+    expect(metersOf([row(METERS_PREF.id, v), prefRow(PRICE_PREF.id, 'power.price', '0.68', '2026-12-11T00:00:00.000Z')]).map((m) => [m.name, m.pricing.kind])).toEqual([
+      ['A室', 'sz'],
+      ['B室', 'sz'],
+    ])
   })
 })
