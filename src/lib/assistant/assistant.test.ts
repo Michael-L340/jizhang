@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { findAccount, findCat, lastAccountByParent } from './book'
-import { draftProblem, draftToTx, makeDraft, type DraftCtx } from './drafts'
+import { draftProblem, draftToTx, makeDraft, ppSimOf, type DraftCtx } from './drafts'
 import { factsOf, ledgerLinkOf, prevRange, type Query } from './facts'
 import { OUTER_FORBIDDEN, safeReply } from './guard'
 import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, resolveMeter } from './meterDraft'
@@ -350,5 +350,92 @@ describe('里外：外页面下发给 AI 的东西里没有里页面的东西', 
     expect(src).not.toMatch(/factsOf\(txs|oneoffSpends\(txs|lastAccountByParent\(txs/)
     expect(src).toMatch(/safeReply\(/)
     expect(readFileSync(new URL('./drafts.ts', import.meta.url), 'utf8')).toMatch(/hidden: null,/)
+  })
+})
+
+describe('储值（2026-12-11）：「午餐20摊销」扣储值、「充500送100」开储值', () => {
+  const T = '2026-12-11'
+  // 食堂卡：12/1 微信实付 500、到账 600；理发：12/5 实付 300、到账 300
+  const canteen = tx('2026-12-01', 'expense', 50000, 'lunch', { id: 'pp-canteen', note: '食堂卡', prepaid_face: 60000 })
+  const hair = tx('2026-12-05', 'expense', 30000, 'irrOther', { id: 'pp-hair', note: '理发', prepaid_face: 30000 })
+  const pool = [canteen, hair]
+  const ctx: DraftCtx = { cats: CATS, accounts: ACCS, lastAcc: new Map([['daily', 'zfb']]), todayYmd: T, pool }
+  const input = (p: Partial<DraftInput>): DraftInput => ({ kind: 'expense', offset: false, parent: '日常开支', child: '午餐', amount: 20, account: '', toAccount: '', installments: 1, date: '', note: '', ...p })
+
+  it('AI 回的 prepaid / card / face 原样收；转账上的不收', () => {
+    const i = parseIntent(JSON.stringify({ reply: '', actions: [
+      { op: 'new', kind: 'expense', parent: '日常开支', child: '午餐', amount: 20, prepaid: 'use', card: '食堂卡' },
+      { op: 'new', kind: 'expense', parent: '非经常生活消费', child: '其他', amount: 500, prepaid: 'charge', face: 600 },
+      { op: 'new', kind: 'transfer', amount: 5, account: '微信', to_account: '支付宝', prepaid: 'use', card: '食堂卡' },
+      { op: 'new', kind: 'expense', parent: '日常开支', amount: 5, prepaid: 'whatever' },
+    ] }), T)!
+    const d = i.actions.map((a) => (a.op === 'new' ? a.draft : null))
+    expect(d[0]).toMatchObject({ prepaid: 'use', card: '食堂卡' })
+    expect(d[1]).toMatchObject({ prepaid: 'charge', face: 600 })
+    expect(d[2]).toMatchObject({ prepaid: '', card: '' })
+    expect(d[3]).toMatchObject({ prepaid: '' })
+  })
+  it('没点名扣哪一笔：不挂账户、让用户挑，挑之前不能存；挑了存成 settles = [那笔储值]', () => {
+    // 变异：没点名时自动挑第一笔 → 红（用户：「接下来让我选择用哪个」）
+    const d = makeDraft(input({ prepaid: 'use' }), ctx, 'd1', 'id1')
+    expect(d).toMatchObject({ pp: 'use', ppId: null, accountId: null, offset: false })
+    expect(draftProblem(d, ctx)).toBe('请选择扣哪一笔储值')
+    const picked = { ...d, ppId: 'pp-canteen' }
+    expect(draftProblem(picked, ctx)).toBeNull()
+    expect(draftToTx(picked, ACCS, 'now')).toMatchObject({ account_id: null, settles: ['pp-canteen'], is_offset: null, installments: null, prepaid_face: null, category_id: 'lunch', amount: 2000 })
+  })
+  it('点名了就认（「扣食堂卡」「食堂」都行）；对不上的不硬认', () => {
+    expect(makeDraft(input({ prepaid: 'use', card: '食堂卡' }), ctx, 'd', 'i').ppId).toBe('pp-canteen')
+    expect(makeDraft(input({ prepaid: 'use', card: '食堂' }), ctx, 'd', 'i').ppId).toBe('pp-canteen')
+    expect(makeDraft(input({ prepaid: 'use', card: '健身房' }), ctx, 'd', 'i').ppId).toBeNull()
+    // 收入那边没有储值：点名支出那边的也不认
+    expect(makeDraft(input({ kind: 'income', parent: '其他', child: '', prepaid: 'use', card: '食堂卡' }), ctx, 'd', 'i').ppId).toBeNull()
+  })
+  it('按比例计（实付 ÷ 到账，真算法）；余额不够、早于充值那天不能存', () => {
+    const d = { ...makeDraft(input({ prepaid: 'use', amount: 60 }), ctx, 'd', 'i'), ppId: 'pp-canteen' }
+    // 扣 60 计 60 × 500 ÷ 600 = 50
+    expect(ppSimOf(d, ctx)).toMatchObject({ counted: 5000, over: 0, left: 54000 })
+    // 变异：余额不够不拦 → 红
+    expect(draftProblem({ ...d, amount: 60001 }, ctx)).toBe('余额不够，还差¥0.01')
+    expect(draftProblem({ ...d, date: '2026-11-30' }, ctx)).toBe('扣储值的日子不能早于储值那天（12/1）')
+  })
+  it('「摊销」和「抵消」不同时开：AI 两样都给了，按扣储值算', () => {
+    const d = makeDraft(input({ prepaid: 'use', offset: true }), ctx, 'd', 'i')
+    expect(d.offset).toBe(false)
+    expect(draftToTx({ ...d, ppId: 'pp-canteen' }, ACCS, 'now').is_offset).toBeNull()
+  })
+  it('开储值：prepaid_face = 到账（没送 = 实付）；到账少于实付、白条不能存', () => {
+    const d = makeDraft(input({ parent: '非经常生活消费', child: '其他', amount: 500, account: '微信', prepaid: 'charge', face: 600 }), ctx, 'd', 'i')
+    expect(draftProblem(d, ctx)).toBeNull()
+    expect(draftToTx(d, ACCS, 'now')).toMatchObject({ account_id: 'wx', prepaid_face: 60000, settles: null, is_offset: null })
+    const plain = makeDraft(input({ parent: '非经常生活消费', child: '其他', amount: 500, account: '微信', prepaid: 'charge', face: null }), ctx, 'd', 'i')
+    expect(draftToTx(plain, ACCS, 'now').prepaid_face).toBe(50000)
+    expect(draftProblem({ ...d, face: 40000 }, ctx)).toBe('到账金额不能少于实付')
+    expect(draftProblem({ ...d, accountId: 'hb' }, ctx)).toBe('白条不能做摊销')
+  })
+  it('提示词：带上能扣的储值名字；还没确认的扣储值卡片回发写名字、不写 id', () => {
+    const d = { ...makeDraft(input({ prepaid: 'use' }), ctx, 'd2', 'i'), ppId: 'pp-canteen' }
+    const sys = intentSystem({ cats: CATS, accounts: ACCS, drafts: [d], prepaid: { expense: ['食堂卡', '理发'], income: [], nameOf: (id) => (id === 'pp-canteen' ? '食堂卡' : '') }, todayYmd: T })
+    expect(sys).toContain('能扣的储值（以前充的卡、预付的钱）：支出 ["食堂卡","理发"]')
+    expect(sys).toContain('"prepaid":"use","card":"食堂卡"')
+    expect(sys).not.toContain('pp-canteen')
+    expect(sys).toContain('午餐20摊销')
+  })
+})
+
+describe('功能说明：忘了某个功能是什么意思可以问助手（用户 2026-12-11）', () => {
+  const T = '2026-12-11'
+  it('摊销、扣储值、抵消都写进提示词；「储值」开关已改名「摊销」', () => {
+    const sys = intentSystem({ cats: CATS, accounts: ACCS, drafts: [], todayYmd: T })
+    expect(sys).toContain('功能说明')
+    expect(sys).toMatch(/- 摊销：.*以前叫「储值」/)
+    expect(sys).toMatch(/- 扣储值：/)
+    expect(sys).toMatch(/- 抵消：/)
+  })
+  it('外页面下的提示词里一个里外相关的字都没有；里页面才讲「外面隐藏」', () => {
+    // 变异：不看 inner、一律写进去 → 红
+    const outer = intentSystem({ cats: CATS, accounts: ACCS, drafts: [], inner: false, todayYmd: T })
+    for (const w of OUTER_FORBIDDEN) expect(outer).not.toContain(w)
+    expect(intentSystem({ cats: CATS, accounts: ACCS, drafts: [], inner: true, todayYmd: T })).toContain('- 外面隐藏：')
   })
 })

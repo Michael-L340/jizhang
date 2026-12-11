@@ -14,6 +14,12 @@ export interface DraftInput {
   installments: number
   date: string
   note: string
+  /** 储值：'use' = 扣储值（「摊销」「抵扣」「扣卡」），'charge' = 充值、预存；空串 = 普通的 */
+  prepaid?: 'use' | 'charge' | ''
+  /** 扣储值时用户点名的那笔储值（原样抄），没点名空串 */
+  card?: string
+  /** 充值到账一共多少（元，原样留着；送的算在里面），没送 = null */
+  face?: unknown
 }
 
 import type { MeterInput } from './meterDraft'
@@ -91,6 +97,9 @@ function draftInput(o: Record<string, unknown>): DraftInput | null {
     installments: Number.isFinite(inst) && inst >= 1 && inst <= 60 ? inst : 1,
     date: isYmd(str(o.date, 10)) ? str(o.date, 10) : '',
     note: str(o.note, 40),
+    prepaid: kind !== 'transfer' && (o.prepaid === 'use' || o.prepaid === 'charge') ? o.prepaid : '',
+    card: kind !== 'transfer' && o.prepaid === 'use' ? str(o.card) : '',
+    face: kind !== 'transfer' && o.prepaid === 'charge' ? o.face : null,
   }
 }
 

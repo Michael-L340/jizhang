@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { CatIcon } from './CatIcon'
 import { catMapOf, catPathOf, childrenOf, findCat, lastAccountByParent } from '../lib/assistant/book'
-import { catSideOf, draftProblem, draftToTx, makeDraft, type Draft, type DraftCtx } from '../lib/assistant/drafts'
+import { catSideOf, draftProblem, draftToTx, makeDraft, ppNameOf, ppOpenCards, ppSimOf, type Draft, type DraftCtx } from '../lib/assistant/drafts'
+import { prepaidCards } from '../lib/prepaid'
 import { dailySeries, factsOf, ledgerLinkOf, type Query } from '../lib/assistant/facts'
 import { safeReply } from '../lib/assistant/guard'
 import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, type MeterDraft } from '../lib/assistant/meterDraft'
@@ -12,7 +13,7 @@ import { analysisPrompt, intentSystem, type ChatMsg } from '../lib/assistant/pro
 import { parseAnalysis, parseIntent, type QueryInput } from '../lib/assistant/protocol'
 import { addBubble, ensureFresh, getDraft, getMeter, newDraftKey, newMeterKey, patchBubble, pushTurns, putDraft, putMeter, resetSession, touch, useAssistant, type Block } from '../lib/assistant/session'
 import { fmtDateRel, fmtDateZh, nowIso, today } from '../lib/date'
-import { outerBook } from '../lib/facade'
+import { outerBook, outerList } from '../lib/facade'
 import { guessIcon } from '../lib/icons'
 import { newId } from '../lib/id'
 import { fmtKwh2, parseKwh, type MeterSpec } from '../lib/powerDays'
@@ -105,7 +106,9 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     if (open) requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }))
   }, [open, bubbles])
 
-  const ctx: DraftCtx = useMemo(() => ({ cats, accounts: allAccounts, lastAcc: lastAccountByParent(otxs, cats), todayYmd: td }), [cats, allAccounts, otxs, td])
+  // 扣储值用原始流水（和记一笔页的 vtxs 一样）：otxs 已经把储值那行换成了留下的数
+  const pool = useMemo(() => outerList(txs, accounts, mode), [txs, accounts, mode])
+  const ctx: DraftCtx = useMemo(() => ({ cats, accounts: allAccounts, lastAcc: lastAccountByParent(otxs, cats), todayYmd: td, pool }), [cats, allAccounts, otxs, td, pool])
 
   const toQuery = (q: QueryInput): Query => {
     const c = q.parent || q.child ? findCat(cats, q.kind, q.parent, q.child) : null
@@ -134,7 +137,10 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     setBusy(true)
     const alive = () => useAssistant.getState().gen === gen && !ctl.signal.aborted
     try {
-      const sys: ChatMsg = { role: 'system', content: intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, meterSpecs, todayYmd: td }) }
+      const cards = prepaidCards(pool)
+      const names = (side: 'expense' | 'income') => [...new Set(ppOpenCards(ctx, side).flatMap((c) => c.parts.map((p) => ppNameOf(p.r, cats))))]
+      const prepaid = { expense: names('expense'), income: names('income'), nameOf: (id: string) => { const c = cards.get(id); return c ? ppNameOf(c.r, cats) : '' } }
+      const sys: ChatMsg = { role: 'system', content: intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, meterSpecs, prepaid, inner: mode === 'inner', todayYmd: td }) }
       const user: ChatMsg = { role: 'user', content: msg }
       const r = await useStore.getState().askAssistant('intent', [sys, ...useAssistant.getState().turns, user], ctl.signal)
       if (!alive()) return
@@ -416,7 +422,15 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
   const byId = catMapOf(ctx.cats)
   const path = d.parentId ? catPathOf({ category_id: d.childId ?? d.parentId }, byId) : null
   const title = d.kind === 'transfer' ? '转账' : path ? (path.child ? `${path.parent.name} · ${path.child.name}` : `${path.parent.name}${d.noChild ? '（不细分）' : ''}`) : '请选择分类'
-  const sub = d.kind === 'transfer' ? `${accName(d.accountId)} → ${d.toAccountId ? accName(d.toAccountId) : '？'}` : `${accName(d.accountId)}${d.installments > 1 ? ` · 分${d.installments}期` : ''}`
+  const sim = ppSimOf(d, ctx)
+  const sub =
+    d.kind === 'transfer'
+      ? `${accName(d.accountId)} → ${d.toAccountId ? accName(d.toAccountId) : '？'}`
+      : d.pp === 'use'
+        ? sim
+          ? `扣${ppNameOf(sim.card.r, ctx.cats)}储值`
+          : '扣储值 · 未选'
+        : `${accName(d.accountId)}${d.installments > 1 ? ` · 分${d.installments}期` : ''}`
   const amt = d.amount === null ? '—' : d.kind === 'transfer' ? fmtYuan(d.amount) : `${d.kind === 'expense' ? '-' : '+'}${fmtYuan(d.amount)}`
   const color = d.kind === 'transfer' ? 'text-transfer' : d.kind === 'expense' ? 'text-expense' : 'text-income'
   const problem = draftProblem(d, ctx)
@@ -441,6 +455,7 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
           <span className="block truncate text-[15px]">
             {title}
             {d.offset ? <span className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1">{d.kind === 'income' ? '抵支出' : '抵收入'}</span> : null}
+            {d.pp === 'charge' ? <span className="ml-1.5 align-[1px] text-[10px] text-brand-ink border border-brand rounded px-1">摊销</span> : null}
           </span>
           <span className="block truncate text-xs text-muted">
             {sub} · {fmtDateRel(d.date, ctx.todayYmd)}
@@ -486,6 +501,18 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
           ) : null}
         </div>
       ) : null}
+      {d.pp === 'use' && !sim && d.status === 'pending' && !openEdit ? (
+        <div className="px-3 pb-2.5">
+          <div className="text-xs text-muted mb-1.5">选择扣哪一笔储值</div>
+          <PpChips d={d} ctx={ctx} set={set} />
+        </div>
+      ) : null}
+      {d.status === 'pending' && sim && d.amount && sim.over === 0 ? (
+        <div className="px-3 pb-1 text-[12px] text-muted num">
+          {sim.counted !== d.amount ? `计¥${fmtYuan(sim.counted)} · ` : ''}扣后余¥{fmtYuan(sim.left)}
+        </div>
+      ) : null}
+      {d.status === 'pending' && d.pp === 'charge' && d.face != null && d.amount !== null && d.face !== d.amount ? <div className="px-3 pb-1 text-[12px] text-muted num">到账¥{fmtYuan(d.face)}</div> : null}
       {openEdit && d.status === 'pending' ? <DraftEditor d={d} ctx={ctx} set={set} /> : null}
       <div className={`flex items-center justify-between gap-2 px-3 pb-2.5 ${openEdit ? 'pt-2.5 border-t border-line' : ''}`}>
         {d.status === 'saved' ? (
@@ -506,6 +533,25 @@ function DraftCard({ d, ctx, onSave }: { d: Draft; ctx: DraftCtx; onSave: () => 
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+/** 扣储值：这一边能扣的几笔（名字 · 余额），点一下选上；没有就说一声 */
+function PpChips({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partial<Draft>) => void }) {
+  const side = d.kind === 'transfer' ? null : d.kind
+  const cards = side ? ppOpenCards(ctx, side) : []
+  // 组里任意一笔的 id 都算选中这一组（每次 prepaidCards 出来的是新对象，不能按对象比）
+  const on = (c: (typeof cards)[number]) => Boolean(d.ppId && c.parts.some((p) => p.r.id === d.ppId))
+  if (!cards.length) return <div className="text-[12px] text-muted">暂无可扣的储值</div>
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {cards.map((c) => (
+        <button key={c.r.id} type="button" className={`chip ${on(c) ? 'on' : ''}`} style={{ padding: '6px 11px', fontSize: 13 }} onClick={() => set({ ppId: c.r.id })}>
+          {ppNameOf(c.r, ctx.cats)}
+          <span className="num text-[11px] opacity-70 ml-1">余¥{fmtYuan(c.left)}</span>
+        </button>
+      ))}
     </div>
   )
 }
@@ -536,8 +582,19 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
   )
   const switchKind = (patch: Partial<Draft>) => {
     const next = { ...d, ...patch }
-    set({ ...patch, parentId: null, childId: null, needChild: false, noChild: false, installments: 1, toAccountId: next.kind === 'transfer' ? d.toAccountId : null })
+    // 换类型、开关抵消：分类那一边变了，储值也清掉（扣哪一笔要同一边的；抵消和储值互斥）
+    set({ ...patch, parentId: null, childId: null, needChild: false, noChild: false, installments: 1, toAccountId: next.kind === 'transfer' ? d.toAccountId : null, pp: null, ppId: null, face: null, accountId: next.accountId ?? (d.pp === 'use' && d.parentId ? ctx.lastAcc.get(d.parentId) ?? null : null) })
   }
+  /** 储值三档：不用 / 扣储值（不挂账户、关掉抵消）/ 充值。从扣储值换回来时账户回到这一类上次用的 */
+  const setPp = (k: 'use' | 'charge' | null) => {
+    if ((d.pp ?? null) === k) return
+    const back = d.pp === 'use' ? (d.parentId ? ctx.lastAcc.get(d.parentId) ?? null : null) : d.accountId
+    const wasOffset = d.offset
+    if (k === 'use') set({ pp: 'use', ppId: null, face: null, offset: false, accountId: null, installments: 1, ...(wasOffset ? { parentId: null, childId: null, needChild: false, noChild: false } : {}) })
+    else if (k === 'charge') set({ pp: 'charge', ppId: null, face: null, offset: false, accountId: back, installments: 1, ...(wasOffset ? { parentId: null, childId: null, needChild: false, noChild: false } : {}) })
+    else set({ pp: null, ppId: null, face: null, accountId: back })
+  }
+  const [faceText, setFaceText] = useState(d.face == null ? '' : yuanPlain(d.face))
   return (
     <div className="px-3 pb-1">
       {row(
@@ -550,13 +607,25 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
               </button>
             ))}
           </span>
-          {d.kind !== 'transfer' ? (
-            <button type="button" className={`chip ${d.offset ? 'on' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => switchKind({ offset: !d.offset })}>
-              抵消
-            </button>
-          ) : null}
         </span>,
       )}
+      {/* 抵消、摊销、扣储值三样互斥（同记一笔页「⋯」里那几个开关），再点一下关掉 */}
+      {d.kind !== 'transfer'
+        ? row(
+            '其他',
+            <span className="flex gap-1.5">
+              <button type="button" className={`chip ${d.offset ? 'on' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => switchKind({ offset: !d.offset })}>
+                抵消
+              </button>
+              <button type="button" className={`chip ${d.pp === 'charge' ? 'on' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setPp(d.pp === 'charge' ? null : 'charge')}>
+                摊销
+              </button>
+              <button type="button" className={`chip ${d.pp === 'use' ? 'on' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setPp(d.pp === 'use' ? null : 'use')}>
+                扣储值
+              </button>
+            </span>,
+          )
+        : null}
       {d.offset ? <div className="text-[11px] text-muted pb-2">{d.kind === 'income' ? '退款：冲减支出分类' : '垫付：冲减收入分类'}</div> : null}
       {row(
         '金额',
@@ -597,10 +666,33 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
                 </select>,
               )
             : null}
-          <div className="py-2 border-t border-line">
-            <div className="text-sm text-muted mb-1.5">账户</div>
-            {accChips(d.accountId, (id) => set({ accountId: id, installments: 1 }))}
-          </div>
+          {d.pp === 'use' ? (
+            <div className="py-2 border-t border-line">
+              <div className="text-sm text-muted mb-1.5">扣哪一笔储值</div>
+              <PpChips d={d} ctx={ctx} set={set} />
+            </div>
+          ) : (
+            <div className="py-2 border-t border-line">
+              <div className="text-sm text-muted mb-1.5">账户</div>
+              {accChips(d.accountId, (id) => set({ accountId: id, installments: 1 }))}
+            </div>
+          )}
+          {d.pp === 'charge'
+            ? row(
+                '到账（选填）',
+                <input
+                  inputMode="decimal"
+                  className="num w-28 text-right rounded-lg border border-line px-2 py-1"
+                  placeholder="同实付"
+                  value={faceText}
+                  onChange={(e) => setFaceText(e.target.value)}
+                  onBlur={() => {
+                    const c = faceText.trim() === '' ? null : parseYuan(faceText)
+                    set({ face: c !== null && c > 0 ? c : null })
+                  }}
+                />,
+              )
+            : null}
           {onCredit
             ? row(
                 '分期',
