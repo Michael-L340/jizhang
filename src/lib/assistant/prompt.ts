@@ -5,8 +5,8 @@ import type { Draft } from './drafts'
 import type { Facts } from './facts'
 import type { MeterDraft } from './meterDraft'
 import { normNote } from './oneoff'
-import { fmtDateZh, fmtIsoZh } from '../date'
-import { fmtReading } from '../meter'
+import { fmtDateZh } from '../date'
+import { fmtKwh2, type MeterSpec } from '../powerDays'
 import { yuanNumber } from '../money'
 import type { Account, Category, Transaction } from '../../types'
 
@@ -33,21 +33,25 @@ function pendingOf(drafts: readonly Draft[], cats: readonly Category[], accounts
     })
 }
 
-/** 还没确认的电表卡片（AI 改读数、改时间时对号用） */
-function pendingMeters(meters: readonly MeterDraft[]) {
-  return meters.filter((m) => m.status === 'pending').map((m) => ({ id: m.key, kind: 'meter', reading: m.centi === null ? null : fmtReading(m.centi), time: m.at === null ? '现在' : fmtIsoZh(new Date(m.at).toISOString()) }))
+/** 还没确认的用电卡片（AI 改度数、改日子、改哪块表时对号用） */
+function pendingMeters(meters: readonly MeterDraft[], specs: readonly MeterSpec[]) {
+  return meters
+    .filter((m) => m.status === 'pending')
+    .map((m) => ({ id: m.key, kind: 'meter', meter: specs.find((x) => x.no === m.meter)?.name ?? '', kwh: m.centi === null ? null : fmtKwh2(m.centi), date: m.day }))
 }
 
-export function intentSystem(ctx: { cats: readonly Category[]; accounts: readonly Account[]; drafts: readonly Draft[]; meters?: readonly MeterDraft[]; todayYmd: string }): string {
+export function intentSystem(ctx: { cats: readonly Category[]; accounts: readonly Account[]; drafts: readonly Draft[]; meters?: readonly MeterDraft[]; meterSpecs?: readonly MeterSpec[]; todayYmd: string }): string {
   const accs = ctx.accounts.filter((a) => !a.is_archived)
-  return `你是个人记账App里的「记账助手」。用户用中文口语说话，你只做三件事：把话变成待确认的记账卡片、记电表读数，或者查账、分析。今天是 ${ctx.todayYmd}（${fmtDateZh(ctx.todayYmd).split(' ')[1]}）。
+  const specs = ctx.meterSpecs ?? []
+  return `你是个人记账App里的「记账助手」。用户用中文口语说话，你只做三件事：把话变成待确认的记账卡片、记每天用了几度电，或者查账、分析。今天是 ${ctx.todayYmd}（${fmtDateZh(ctx.todayYmd).split(' ')[1]}）。
 
 支出分类（一级: [二级]）：${JSON.stringify(catTree(ctx.cats, 'expense'))}
 收入分类：${JSON.stringify(catTree(ctx.cats, 'income'))}
 账户：${JSON.stringify(accs.filter((a) => a.kind !== 'credit').map((a) => a.name))}
 白条（先消费后还款）：${JSON.stringify(accs.filter((a) => a.kind === 'credit').map((a) => a.name))}
 账户缩写（用户常这么说）：${aliasesOf(accs).join('、') || '无'}
-还没确认的卡片：${JSON.stringify([...pendingOf(ctx.drafts, ctx.cats, ctx.accounts), ...pendingMeters(ctx.meters ?? [])])}
+电表：${JSON.stringify(specs.map((m) => m.name))}
+还没确认的卡片：${JSON.stringify([...pendingOf(ctx.drafts, ctx.cats, ctx.accounts), ...pendingMeters(ctx.meters ?? [], specs)])}
 
 只回复一个 json 对象，不要别的文字：
 {"reply": "一两句中文，口语、简短", "actions": [ ... ]}
@@ -58,7 +62,7 @@ actions 里每一项是下面之一：
 4. 分析 {"op":"analyze","kind":"expense|income","parent":"一级或空串","child":"","keyword":"","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}（App 算好数再请你写一段话）
 5. 一次性开支清单 {"op":"oneoff","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}
 6. 可点的选项 {"op":"ask","options":["10月整月","最近30天"]}（点了等于用户说了这句话）
-7. 电表读数 {"op":"meter","id":"改还没确认的电表卡片时填它的 m几，新的填空串","reading":"12345.6","date":"YYYY-MM-DD或空串","time":"HH:MM或空串"}
+7. 某天用了几度电 {"op":"meter","id":"改还没确认的用电卡片时填它的 m几，新的填空串","meter":"电表名，原样抄用户说的","kwh":"9.17","date":"YYYY-MM-DD或空串"}
 
 规矩：
 - 一句话里有几样东西就出几张卡片（「吃饭12，饮料2块」= 两张）。用户说「一起算」「合成一笔」才合成一张，金额相加，note 写组成的东西（「吃饭、饮料」）。
@@ -75,7 +79,7 @@ actions 里每一项是下面之一：
 - 时间范围按用户说的：「最近两个月」= 往前推两个月到今天，「这个月」= 本月1号到今天，「上个月」= 上个月整月。没说时间又推不出来，先用 ask 问（「最近30天」「这个月」「上个月」）。
 - 查账、分析时 reply 只说你在查什么，不写任何金额、合计、百分比：数字由App算好显示。
 - 问「哪些一次性开支」「不常买的东西」用 oneoff；要「分析」「怎么省钱」「钱花哪了」「为什么花得多」用 analyze。
-- 「电表12345.6」「抄表 12345.6」「电表走到12345.6了」= 电表读数，用 meter，不是记账。reading 原样抄电表上的数。没说时间 date、time 都填空串（App 按现在算）；「早上8点抄的」只填 time；「昨晚10点」date、time 都填。改读数、改时间：再出一个 meter，id 填那张电表卡片的 m几。和记账一起说就各出各的。电费是钱，照常出支出卡片。
+- 「A室昨天用了9.17度」「B室12月8号3.77度」= 那一天用了几度电，用 meter，不是记账。kwh 是这一天用掉的度数，不是电表读数（电表上的累计数）。meter 原样抄用户说的电表名；只有一块电表时用户可以不说，填空串；有几块电表用户没说哪块也填空串（App 会让用户选）。没说日期 date 填空串（App 按昨天算：电力App第二天才出数）。几块表一起说就各出一个 meter。改度数、改日子、改电表：再出一个 meter，id 填那张用电卡片的 m几。用户只报了电表上的读数（「电表走到12345.6了」）、没说这一天用了几度：不出 meter，reply 说一声现在记的是每天用了几度。和记账一起说就各出各的。电费是钱，照常出支出卡片。
 - 跟记账、查账、电表无关的话，actions 给空数组，reply 简短回应。`
 }
 

@@ -4,13 +4,14 @@ import { findAccount, findCat, lastAccountByParent } from './book'
 import { draftProblem, draftToTx, makeDraft, type DraftCtx } from './drafts'
 import { factsOf, ledgerLinkOf, prevRange, type Query } from './facts'
 import { OUTER_FORBIDDEN, safeReply } from './guard'
-import { makeMeterDraft, meterProblem } from './meterDraft'
+import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, resolveMeter } from './meterDraft'
 import { normNote, oneoffSpends } from './oneoff'
 import { analysisPrompt, intentSystem } from './prompt'
 import { parseAnalysis, parseIntent, parseJsonObject, type DraftInput } from './protocol'
 import { outerBook } from '../facade'
 import { parseAiYuan } from '../money'
-import type { Account, Category, Transaction } from '../../types'
+import { dayIdFor, type MeterSpec } from '../powerDays'
+import type { Account, Category, MeterDay, Transaction } from '../../types'
 
 // ---- 一本照用户真实分类结构搭的小账本（名字照抄，金额编的） ----
 const cat = (id: string, kind: 'expense' | 'income', name: string, parent: string | null = null, extra: Partial<Category> = {}): Category => ({ id, kind, parent_id: parent, name, icon: null, sort: 0, is_archived: false, note: null, ...extra })
@@ -130,38 +131,96 @@ describe('AI 回复当不可信输入：只留白名单里的动作', () => {
   })
 })
 
-describe('电表读数（用户 2026-11-28：「如果还可以记录用电」）', () => {
-  const T = '2026-11-28'
-  // 北京时间 2026-11-28 10:32
-  const NOW = Date.parse('2026-11-28T10:32:00+08:00')
+describe('用电按天记（2026-12-11 起；之前是电表读数）', () => {
+  const T = '2026-12-11'
+  const A: MeterSpec = { no: 1, name: 'A室', pricing: { kind: 'sz' } }
+  const B: MeterSpec = { no: 2, name: 'B室', pricing: { kind: 'flat', price: 0.68 } }
+  const SPECS = [A, B]
+  const row = (meter: number, day: string, centi: number, extra: Partial<MeterDay> = {}): MeterDay => ({ id: dayIdFor(meter, day), meter, day, centi_kwh: centi, note: null, created_at: '2026-12-01T00:00:00.000Z', ...extra })
   const meterOf = (o: Record<string, unknown>) => {
     const a = parseIntent(JSON.stringify({ reply: '好', actions: [{ op: 'meter', ...o }] }), T)!.actions[0]
     return a && a.op === 'meter' ? a.m : null
   }
-  it('AI 给的读数：数字、带逗号、带「度」都收；空的丢掉；钟点补零、不合法的当没说；代号只认 m几', () => {
-    expect(meterOf({ reading: 12345.6 })).toEqual({ id: '', reading: '12345.6', date: '', time: '' })
-    expect(meterOf({ reading: '12,345.6度', time: '8:30', id: 'm3' })).toEqual({ id: 'm3', reading: '12345.6', date: '', time: '08:30' })
-    expect(meterOf({ reading: '12345.6', date: '2026-11-27', time: '25:00', id: 'd3' })).toEqual({ id: '', reading: '12345.6', date: '2026-11-27', time: '' })
-    expect(meterOf({ reading: '' })).toBeNull()
+  it('AI 给的度数：数字、带「度」、带逗号都收；空的丢掉；日期不合法当没说；代号只认 m几', () => {
+    expect(meterOf({ meter: 'A室', kwh: 9.17 })).toEqual({ id: '', meter: 'A室', kwh: '9.17', date: '' })
+    expect(meterOf({ meter: ' B室 ', kwh: '3.77度', date: '2026-12-08', id: 'm3' })).toEqual({ id: 'm3', meter: 'B室', kwh: '3.77', date: '2026-12-08' })
+    expect(meterOf({ kwh: '1,234.5kWh', date: '2026-02-30', id: 'd3' })).toEqual({ id: '', meter: '', kwh: '1234.5', date: '' })
+    expect(meterOf({ meter: 'A室', kwh: '' })).toBeNull()
+    // 旧协议（reading）不再认：不出卡片
+    expect(meterOf({ reading: '12345.6' })).toBeNull()
   })
-  it('卡片：没说时间 = 点「记上」那一刻；只说钟点 = 今天那个钟点；日期 + 钟点按北京时间', () => {
-    expect(makeMeterDraft({ id: '', reading: '12345.6', date: '', time: '' }, 'm1', 'x', NOW)).toEqual({ key: 'm1', id: 'x', centi: 1234560, at: null, status: 'pending' })
-    expect(makeMeterDraft({ id: '', reading: '12345.6', date: '', time: '08:00' }, 'm1', 'x', NOW).at).toBe(Date.parse('2026-11-28T08:00:00+08:00'))
-    expect(makeMeterDraft({ id: '', reading: '12345.6', date: '2026-11-27', time: '22:00' }, 'm1', 'x', NOW).at).toBe(Date.parse('2026-11-27T22:00:00+08:00'))
-    // 只说日期：那天的此刻
-    expect(makeMeterDraft({ id: '', reading: '1', date: '2026-11-27', time: '' }, 'm1', 'x', NOW).at).toBe(Date.parse('2026-11-27T10:32:00+08:00'))
+  it('哪块表：名字一样（全角、大小写、空格不算）；互相包含且只对上一块才算；没说 = 只有一块表时就是它', () => {
+    expect(resolveMeter('A室', SPECS)).toBe(1)
+    expect(resolveMeter('ａ室', SPECS)).toBe(1)
+    expect(resolveMeter('b 室', SPECS)).toBe(2)
+    expect(resolveMeter('A', SPECS)).toBe(1)
+    expect(resolveMeter('B室电表', SPECS)).toBe(2)
+    expect(resolveMeter('室', SPECS)).toBeNull()
+    expect(resolveMeter('C室', SPECS)).toBeNull()
+    expect(resolveMeter('', SPECS)).toBeNull()
+    expect(resolveMeter('', [A])).toBe(1)
+    expect(resolveMeter('C室', [A])).toBeNull()
   })
-  it('读数不对、时间在以后 → 不能存（一分钟以内的钟差不拦）', () => {
-    expect(meterProblem(makeMeterDraft({ id: '', reading: '12345.678', date: '', time: '' }, 'm1', 'x', NOW), NOW)).toBe('读数有误，请修改')
-    expect(meterProblem({ centi: 100, at: NOW + 3600_000 }, NOW)).toBe('时间不能晚于现在')
-    expect(meterProblem({ centi: 100, at: NOW + 30_000 }, NOW)).toBeNull()
-    expect(meterProblem({ centi: 100, at: null }, NOW)).toBeNull()
+  it('卡片：没说日期 = 昨天；说了就按说的', () => {
+    expect(makeMeterDraft({ id: '', meter: 'A室', kwh: '9.17', date: '' }, SPECS, 'm1', T)).toEqual({ key: 'm1', meter: 1, day: '2026-12-10', centi: 917, status: 'pending' })
+    expect(makeMeterDraft({ id: '', meter: 'B室', kwh: '3.77', date: '2026-12-08' }, SPECS, 'm2', T)).toEqual({ key: 'm2', meter: 2, day: '2026-12-08', centi: 377, status: 'pending' })
+    // 12/1 跨月：昨天是 11/30
+    expect(makeMeterDraft({ id: '', meter: '', kwh: '1', date: '' }, [A], 'm1', '2026-12-01').day).toBe('2026-11-30')
   })
-  it('还没确认的电表卡片带给 AI，改读数时对得上号', () => {
-    const m = makeMeterDraft({ id: '', reading: '12345.6', date: '', time: '' }, 'm2', 'x', NOW)
-    const sys = intentSystem({ cats: CATS, accounts: ACCS, drafts: [], meters: [m, { ...m, key: 'm3', status: 'saved' }], todayYmd: T })
-    expect(sys).toContain('{"id":"m2","kind":"meter","reading":"12345.6","time":"现在"}')
+  it('不能存的几种：没选电表、度数不对、日期在以后；电表被删掉了也算没选', () => {
+    const ok = makeMeterDraft({ id: '', meter: 'A室', kwh: '9.17', date: '' }, SPECS, 'm1', T)
+    expect(meterProblem(ok, SPECS, T)).toBeNull()
+    expect(meterProblem({ ...ok, day: T }, SPECS, T)).toBeNull()
+    expect(meterProblem(makeMeterDraft({ id: '', meter: '', kwh: '9.17', date: '' }, SPECS, 'm1', T), SPECS, T)).toBe('请选择电表')
+    expect(meterProblem(makeMeterDraft({ id: '', meter: 'C室', kwh: '9.17', date: '' }, SPECS, 'm1', T), SPECS, T)).toBe('请选择电表')
+    expect(meterProblem({ ...ok, meter: 2 }, [A], T)).toBe('请选择电表')
+    expect(meterProblem(makeMeterDraft({ id: '', meter: 'A室', kwh: '9.171', date: '' }, SPECS, 'm1', T), SPECS, T)).toBe('度数有误，请修改')
+    expect(meterProblem(makeMeterDraft({ id: '', meter: 'A室', kwh: '20000', date: '' }, SPECS, 'm1', T), SPECS, T)).toBe('度数有误，请修改')
+    expect(meterProblem({ ...ok, day: '2026-12-12' }, SPECS, T)).toBe('日期不能晚于今天')
+  })
+  it('比这块表近几天日均多 DOUBT_TIMES 倍才提醒；别的表、这一天自己原来的数不算进日均', () => {
+    const rows = [row(1, '2026-12-08', 1000), row(1, '2026-12-09', 1000), row(1, '2026-12-10', 999999), row(2, '2026-12-09', 100)]
+    const d = (meter: number, centi: number, day = '2026-12-10') => meterDoubt({ meter, day, centi }, rows, SPECS, T, 14)
+    // A 室日均 10 度（12/10 那个 9999.99 是这张卡要改的那一天，不算）
+    expect(d(1, 4000)).toBe('')
+    expect(d(1, 4001)).toContain('是不是填成了电表读数')
+    expect(d(1, 4001)).toContain('10.0度')
+    // B 室日均 1 度
+    expect(d(2, 401)).not.toBe('')
+    expect(d(2, 400)).toBe('')
+    // 没记过的表、没选表：不提醒
+    expect(meterDoubt({ meter: 1, day: T, centi: 99999 }, [], SPECS, T, 14)).toBe('')
+    expect(meterDoubt({ meter: null, day: T, centi: 99999 }, rows, SPECS, T, 14)).toBe('')
+  })
+  it('记上：id 由表和日期推出；这天记过的留着原来的录入时间和备注；那一行能找出来给卡片写「这天已记」', () => {
+    const m = makeMeterDraft({ id: '', meter: 'A室', kwh: '9.17', date: '' }, SPECS, 'm1', T)
+    const now = '2026-12-11T02:00:00.000Z'
+    expect(meterDayRow(m, [], now)).toEqual({ id: dayIdFor(1, '2026-12-10'), meter: 1, day: '2026-12-10', centi_kwh: 917, note: null, created_at: now })
+    const had = row(1, '2026-12-10', 800, { note: '开了空调' })
+    const rows = [row(2, '2026-12-10', 300), had]
+    expect(meterExisting(m, rows)).toBe(had)
+    expect(meterExisting({ ...m, meter: 2, day: '2026-12-09' }, rows)).toBeNull()
+    expect(meterDayRow(m, rows, now)).toEqual({ ...had, centi_kwh: 917 })
+    // 换了表：换成那块表那一天
+    expect(meterDayRow({ ...m, meter: 2 }, rows, now)).toMatchObject({ id: dayIdFor(2, '2026-12-10'), meter: 2, centi_kwh: 917, created_at: '2026-12-01T00:00:00.000Z' })
+    expect(meterDayRow({ ...m, meter: null }, rows, now)).toBeNull()
+    expect(meterDayRow({ ...m, centi: null }, rows, now)).toBeNull()
+  })
+  it('电表名字和还没确认的用电卡片带给 AI，改度数时对得上号；讲明是当天用了几度、不是读数', () => {
+    const m = makeMeterDraft({ id: '', meter: 'B室', kwh: '3.77', date: '2026-12-08' }, SPECS, 'm2', T)
+    const sys = intentSystem({ cats: CATS, accounts: ACCS, drafts: [], meters: [m, { ...m, key: 'm3', status: 'saved' }], meterSpecs: SPECS, todayYmd: T })
+    expect(sys).toContain('电表：["A室","B室"]')
+    expect(sys).toContain('{"id":"m2","kind":"meter","meter":"B室","kwh":"3.77","date":"2026-12-08"}')
     expect(sys).not.toContain('"m3"')
+    expect(sys).toContain('不是电表读数')
+    expect(sys).toContain('"op":"meter"')
+    expect(sys).not.toContain('"reading"')
+  })
+  it('助手页记上走 saveMeterDay（按天那张表），不再写电表读数', () => {
+    const src = readFileSync(new URL('../../components/AssistantSheet.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/saveMeterDay\(row\)/)
+    expect(src).toMatch(/meterDayRow\(m, useStore\.getState\(\)\.meter_days/)
+    expect(src).not.toMatch(/addMeterReading|meter_readings/)
   })
 })
 

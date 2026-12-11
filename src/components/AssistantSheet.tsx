@@ -6,20 +6,22 @@ import { catMapOf, catPathOf, childrenOf, findCat, lastAccountByParent } from '.
 import { catSideOf, draftProblem, draftToTx, makeDraft, type Draft, type DraftCtx } from '../lib/assistant/drafts'
 import { dailySeries, factsOf, ledgerLinkOf, type Query } from '../lib/assistant/facts'
 import { safeReply } from '../lib/assistant/guard'
-import { makeMeterDraft, meterAt, meterProblem, type MeterDraft } from '../lib/assistant/meterDraft'
+import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, type MeterDraft } from '../lib/assistant/meterDraft'
 import { normNote, oneoffSpends } from '../lib/assistant/oneoff'
 import { analysisPrompt, intentSystem, type ChatMsg } from '../lib/assistant/prompt'
 import { parseAnalysis, parseIntent, type QueryInput } from '../lib/assistant/protocol'
 import { addBubble, ensureFresh, getDraft, getMeter, newDraftKey, newMeterKey, patchBubble, pushTurns, putDraft, putMeter, resetSession, touch, useAssistant, type Block } from '../lib/assistant/session'
-import { fmtDateRel, fmtDateZh, fmtIsoZh, nowIso, today } from '../lib/date'
+import { fmtDateRel, fmtDateZh, nowIso, today } from '../lib/date'
 import { outerBook } from '../lib/facade'
 import { guessIcon } from '../lib/icons'
 import { newId } from '../lib/id'
-import { fmtDuration, fmtKwh, fmtReading, fromBjInput, parseReading, preview, previewDoubt, toBjInput } from '../lib/meter'
+import { fmtKwh2, parseKwh, type MeterSpec } from '../lib/powerDays'
+import { metersOf, numPref } from '../lib/prefs'
+import { useDictation } from '../lib/voice'
 import { fmtYuan, parseYuan, yuanPlain } from '../lib/money'
 import { useKeyboardViewport, useRepayOpts } from '../lib/hooks'
 import { AssistantError, useActiveAccounts, useStore } from '../lib/store'
-import type { Account, Category, MeterReading, Transaction } from '../types'
+import type { Account, Category, MeterDay, Transaction } from '../types'
 
 const STARTERS = ['中午吃饭25，饮料3块', '这个月钱都花哪了', '最近两个月有哪些一次性开支']
 
@@ -41,9 +43,31 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
   const bubbles = useAssistant((s) => s.bubbles)
   const drafts = useAssistant((s) => s.drafts)
   const meters = useAssistant((s) => s.meters)
-  // 电表读数不分里外（用电页两边一样），直接用原始那份
-  const readings = useStore((s) => s.meter_readings)
+  // 用电不分里外（用电页两边一样），直接用原始那份
+  const meterDays = useStore((s) => s.meter_days)
+  const prefs = useStore((s) => s.prefs)
+  const meterSpecs = useMemo(() => metersOf(prefs), [prefs])
+  const avgDays = numPref(prefs, 'power.avgDays')
   const [text, setText] = useState('')
+  // 语音输入：识别出的字边说边填进输入框（原来有字就接在后面），不自动发送
+  const textRef = useRef(text)
+  textRef.current = text
+  const taRef = useRef<HTMLTextAreaElement>(null)
+  const fit = () => {
+    const el = taRef.current
+    if (!el) return
+    el.style.height = '44px'
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 120)}px`
+    el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden'
+  }
+  const voice = useDictation(
+    () => textRef.current,
+    (t) => {
+      setText(t)
+      requestAnimationFrame(fit)
+    },
+    (msg) => useStore.getState().showToast(msg),
+  )
   const [busy, setBusy] = useState(false)
   const ctlRef = useRef<AbortController | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -68,8 +92,14 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     modeRef.current = mode
   }, [mode, onClose])
   // 关掉弹层：在途的问题取消（已经记上的账不受影响）
+  // 还在听的语音也作废
+  const cancelVoice = useRef(voice.cancel)
+  cancelVoice.current = voice.cancel
   useEffect(() => {
-    if (!open) ctlRef.current?.abort()
+    if (!open) {
+      ctlRef.current?.abort()
+      cancelVoice.current()
+    }
   }, [open])
   useEffect(() => {
     if (open) requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }))
@@ -87,7 +117,10 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     if (!msg || busy) return
     ensureFresh(mode)
     touch()
+    // 还在听就作废：不然发出去之后晚到的字又填回输入框
+    voice.cancel()
     setText('')
+    requestAnimationFrame(fit)
     addBubble({ who: 'me', text: msg, blocks: [] })
     // 明确断网：马上说，不发请求、不转圈
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -101,7 +134,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     setBusy(true)
     const alive = () => useAssistant.getState().gen === gen && !ctl.signal.aborted
     try {
-      const sys: ChatMsg = { role: 'system', content: intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, todayYmd: td }) }
+      const sys: ChatMsg = { role: 'system', content: intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, meterSpecs, todayYmd: td }) }
       const user: ChatMsg = { role: 'user', content: msg }
       const r = await useStore.getState().askAssistant('intent', [sys, ...useAssistant.getState().turns, user], ctl.signal)
       if (!alive()) return
@@ -129,7 +162,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
             const old = getMeter(a.m.id)
             if (old && old.status === 'pending') putMeter({ ...old, status: 'void' })
           }
-          const m = makeMeterDraft(a.m, newMeterKey(), newId(), Date.now())
+          const m = makeMeterDraft(a.m, meterSpecs, newMeterKey(), td)
           putMeter(m)
           cardKeys.push(m.key)
         } else if (a.op === 'query') blocks.push({ kind: 'query', q: toQuery(a.q), chart: a.q.chart })
@@ -180,16 +213,16 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     touch()
   }
 
-  // 电表读数：同样先锁成「保存中」；读数 id 建卡时就定了，再点一次是同一条
+  // 用电：同样先锁成「保存中」；id 由表和日期推出，再点一次是同一行（这天记过的就是改成新的数）
   async function saveMeter(key: string) {
     const m = getMeter(key)
-    const now = Date.now()
-    if (!m || m.status !== 'pending' || m.centi === null || meterProblem(m, now)) return
+    if (!m || m.status !== 'pending' || meterProblem(m, meterSpecs, td)) return
+    const row = meterDayRow(m, useStore.getState().meter_days, nowIso())
+    if (!row) return
     putMeter({ ...m, status: 'saving' })
-    const ok = await useStore.getState().addMeterReading({ id: m.id, read_at: new Date(meterAt(m, now)).toISOString(), centi_kwh: m.centi, created_at: nowIso() })
+    const ok = await useStore.getState().saveMeterDay(row)
     const cur = getMeter(key)
-    // 没说时间的卡片存好后把时间定下来，卡片上不再写「现在」
-    if (cur) putMeter({ ...cur, status: ok ? 'saved' : 'pending', at: ok ? meterAt(m, now) : cur.at })
+    if (cur) putMeter({ ...cur, status: ok ? 'saved' : 'pending' })
     touch()
   }
 
@@ -246,7 +279,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
                   </div>
                 ) : null}
                 {b.blocks.map((blk, i) => (
-                  <BlockView key={i} blk={blk} drafts={drafts} meters={meters} readings={readings} ctx={ctx} otxs={otxs} cats={cats} accounts={allAccounts} todayYmd={td} onSave={(k) => void (k.startsWith('m') ? saveMeter(k) : save(k))} onSay={(s) => void send(s)} go={(to) => { onClose(); nav(to) }} />
+                  <BlockView key={i} blk={blk} drafts={drafts} meters={meters} meterDays={meterDays} meterSpecs={meterSpecs} avgDays={avgDays} ctx={ctx} otxs={otxs} cats={cats} accounts={allAccounts} todayYmd={td} onSave={(k) => void (k.startsWith('m') ? saveMeter(k) : save(k))} onSay={(s) => void send(s)} go={(to) => { onClose(); nav(to) }} />
                 ))}
               </div>
             ),
@@ -260,18 +293,33 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
             void send(text)
           }}
         >
+          {voice.supported ? (
+            <button
+              type="button"
+              aria-label={voice.listening ? '停止' : '语音输入'}
+              className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 border ${voice.listening ? 'bg-expense text-white border-expense animate-pulse' : 'bg-card text-ink border-line'}`}
+              onClick={() => {
+                if (voice.listening) voice.stop()
+                else voice.start()
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+              </svg>
+            </button>
+          ) : null}
           <textarea
+            ref={taRef}
             rows={1}
+            placeholder={voice.listening ? '正在听，说完会自动停止' : ''}
             aria-label="对助手说"
             className="flex-1 rounded-xl border border-line px-3 resize-none bg-card"
             style={{ height: 44, lineHeight: '22px', paddingTop: 10, paddingBottom: 10, overflowY: 'hidden' }}
             value={text}
             onChange={(e) => {
               setText(e.target.value)
-              const el = e.currentTarget
-              el.style.height = '44px'
-              el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 120)}px`
-              el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden'
+              fit()
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -296,7 +344,9 @@ interface BlockProps {
   blk: Block
   drafts: Draft[]
   meters: MeterDraft[]
-  readings: MeterReading[]
+  meterDays: MeterDay[]
+  meterSpecs: MeterSpec[]
+  avgDays: number
   ctx: DraftCtx
   otxs: Transaction[]
   cats: Category[]
@@ -328,8 +378,7 @@ function BlockView(p: BlockProps) {
   if (blk.kind === 'refs') return <TxLinks txs={blk.txIds.map((id) => p.otxs.find((t) => t.id === id)).filter((t): t is Transaction => Boolean(t))} cats={p.cats} go={p.go} />
   if (blk.kind === 'oneoff') return <OneoffCard {...p} from={blk.from} to={blk.to} />
   if (blk.kind === 'query') return <QueryCard {...p} q={blk.q} chart={blk.chart} />
-  // 记账卡片（d几）和电表卡片（m几）按 AI 出的顺序排在一起
-  const now = Date.now()
+  // 记账卡片（d几）和用电卡片（m几）按 AI 出的顺序排在一起
   const list = blk.keys.flatMap((k): ({ kind: 'tx'; d: Draft } | { kind: 'meter'; m: MeterDraft })[] => {
     if (k.startsWith('m')) {
       const m = p.meters.find((x) => x.key === k)
@@ -338,10 +387,10 @@ function BlockView(p: BlockProps) {
     const d = p.drafts.find((x) => x.key === k)
     return d ? [{ kind: 'tx', d }] : []
   })
-  const savable = list.flatMap((x) => (x.kind === 'tx' ? (x.d.status === 'pending' && !draftProblem(x.d, p.ctx) ? [x.d.key] : []) : x.m.status === 'pending' && !meterProblem(x.m, now) && !meterCheck(x.m, p.readings, now).doubt ? [x.m.key] : []))
+  const savable = list.flatMap((x) => (x.kind === 'tx' ? (x.d.status === 'pending' && !draftProblem(x.d, p.ctx) ? [x.d.key] : []) : x.m.status === 'pending' && !meterProblem(x.m, p.meterSpecs, p.todayYmd) && !meterDoubt(x.m, p.meterDays, p.meterSpecs, p.todayYmd, p.avgDays) ? [x.m.key] : []))
   return (
     <div className="flex flex-col gap-2 mt-2">
-      {list.map((x) => (x.kind === 'tx' ? <DraftCard key={x.d.key} d={x.d} ctx={p.ctx} onSave={() => p.onSave(x.d.key)} /> : <MeterCard key={x.m.key} m={x.m} readings={p.readings} onSave={() => p.onSave(x.m.key)} />))}
+      {list.map((x) => (x.kind === 'tx' ? <DraftCard key={x.d.key} d={x.d} ctx={p.ctx} onSave={() => p.onSave(x.d.key)} /> : <MeterCard key={x.m.key} m={x.m} rows={p.meterDays} specs={p.meterSpecs} avgDays={p.avgDays} todayYmd={p.todayYmd} onSave={() => p.onSave(x.m.key)} />))}
       {savable.length > 1 ? (
         <button type="button" className="w-full py-2 rounded-xl bg-ink text-white text-sm" onClick={() => savable.forEach((k) => p.onSave(k))}>
           这几笔都记上
@@ -583,32 +632,39 @@ function DraftEditor({ d, ctx, set }: { d: Draft; ctx: DraftCtx; set: (p: Partia
   )
 }
 
-/** 这张电表卡片和已有读数比一比：比上次多几度、有没有可疑的地方（有的话「这几笔都记上」不带它，要单独点「照样记上」） */
-function meterCheck(m: MeterDraft, readings: readonly MeterReading[], now: number) {
-  const p = m.centi === null ? null : preview(readings.filter((r) => r.id !== m.id), m.centi, new Date(meterAt(m, now)))
-  const doubt = p && m.status === 'pending' ? (p.lower ? `比上次（${fmtReading(p.prev.centi_kwh)}，${fmtIsoZh(p.prev.read_at)}）还小 ${fmtKwh(-p.used)} 度。是输错了，还是换了电表？` : previewDoubt(p)) : ''
-  return { p, doubt }
-}
-
 /**
- * 电表读数卡片：读数、时间、比上次多几度。用电页记读数时会提醒的几种情况这里一样标红，按钮改成「照样记上」。
- * 比较时把这张卡自己的 id 排除掉：存好之后读数列表里已经有它了，不排除就成了「这个时间已经有一条」。
+ * 用电卡片（按天）：哪块表、哪天、几度。用电页「这天用了几度」会提醒的情况这里一样标红（比日均多好几倍 → 按钮改「照样记上」）；
+ * 这天已经记过的写出原来的数，记上后改成新的。表名对不上、多块表没说哪块：卡片上直接列出几块表点选。
  */
-function MeterCard({ m, readings, onSave }: { m: MeterDraft; readings: MeterReading[]; onSave: () => void }) {
+function MeterCard({ m, rows, specs, avgDays, todayYmd, onSave }: { m: MeterDraft; rows: MeterDay[]; specs: MeterSpec[]; avgDays: number; todayYmd: string; onSave: () => void }) {
   const [openEdit, setOpenEdit] = useState(false)
-  const [text, setText] = useState(m.centi === null ? '' : fmtReading(m.centi))
-  const now = Date.now()
-  const at = meterAt(m, now)
-  const { p, doubt } = meterCheck(m, readings, now)
-  const problem = meterProblem(m, now)
+  const [text, setText] = useState(m.centi === null ? '' : fmtKwh2(m.centi))
+  const spec = specs.find((x) => x.no === m.meter) ?? null
+  const problem = meterProblem(m, specs, todayYmd)
+  const doubt = m.status === 'pending' ? meterDoubt(m, rows, specs, todayYmd, avgDays) : ''
+  const had = m.status === 'pending' ? meterExisting(m, rows) : null
   const set = (patch: Partial<MeterDraft>) => putMeter({ ...m, ...patch })
-  const when = m.at === null ? `现在 ${fmtIsoZh(new Date(now).toISOString())}` : fmtIsoZh(new Date(m.at).toISOString())
-  const title = m.centi === null ? '—' : `${fmtReading(m.centi)} 度`
+  const rel = fmtDateRel(m.day, todayYmd)
+  const zh = fmtDateZh(m.day)
+  const when = rel === fmtDateZh(m.day, false) ? zh : `${rel} · ${zh}`
+  const name = spec ? (specs.length > 1 ? `${spec.name}用电` : '用电') : '用电 · 未选电表'
+  const amount = m.centi === null ? '—' : `${fmtKwh2(m.centi)}度`
+  const pickMeter = (
+    <div className="flex flex-wrap gap-1.5">
+      {specs.map((x) => (
+        <button key={x.no} type="button" className={`chip ${m.meter === x.no ? 'on' : ''}`} style={{ padding: '3px 12px', fontSize: 13 }} onClick={() => set({ meter: x.no })}>
+          {x.name}
+        </button>
+      ))}
+    </div>
+  )
   if (m.status === 'void')
     return (
       <div className="rounded-xl border border-dashed border-line px-3 py-2 flex items-center gap-2 opacity-60 text-[13px]">
-        <span className="flex-1 truncate line-through">电表读数 · {when}</span>
-        <span className="num line-through">{title}</span>
+        <span className="flex-1 truncate line-through">
+          {name} · {when}
+        </span>
+        <span className="num line-through">{amount}</span>
         <span className="text-[11px] text-muted shrink-0">已作废</span>
       </div>
     )
@@ -617,48 +673,33 @@ function MeterCard({ m, readings, onSave }: { m: MeterDraft; readings: MeterRead
       <button type="button" className="w-full flex items-center gap-3 px-3 py-2.5 text-left" onClick={() => m.status === 'pending' && setOpenEdit(!openEdit)}>
         <span className="w-9 h-9 rounded-full bg-brand-soft flex items-center justify-center text-[20px] leading-none shrink-0">⚡</span>
         <span className="flex-1 min-w-0">
-          <span className="block truncate text-[15px]">电表读数</span>
-          <span className="block truncate text-xs text-muted num">
-            {when}
-            {p && !p.lower ? ` · 间隔${fmtDuration(p.hours)}` : ''}
-          </span>
+          <span className="block truncate text-[15px]">{name}</span>
+          <span className="block truncate text-xs text-muted num">{when}</span>
         </span>
-        <span className="text-right shrink-0">
-          <span className="block num text-[16px] font-medium">{title}</span>
-          {p ? (
-            <span className="block num text-[11.5px]" style={{ color: p.lower ? 'var(--color-expense)' : 'var(--color-balance)' }}>
-              {p.lower ? '-' : '+'}
-              {fmtKwh(Math.abs(p.used))} 度
-            </span>
-          ) : null}
-        </span>
+        <span className="block num text-[16px] font-medium shrink-0">{amount}</span>
       </button>
+      {m.status === 'pending' && !spec && !openEdit ? <div className="px-3 pb-2">{pickMeter}</div> : null}
       {doubt ? <div className="px-3 pb-1 text-[12px] leading-snug text-expense">{doubt}</div> : null}
+      {had ? (
+        <div className="px-3 pb-1 text-[12px] leading-snug text-muted">
+          这天已记{fmtKwh2(had.centi_kwh)}度{m.centi !== null && m.centi !== had.centi_kwh ? '，记上后改成新的数' : ''}
+        </div>
+      ) : null}
       {openEdit && m.status === 'pending' ? (
         <div className="px-3 pb-1">
+          {specs.length > 1 || !spec ? (
+            <div className="flex items-center justify-between gap-3 py-2 border-t border-line text-sm">
+              <span className="text-muted shrink-0">电表</span>
+              {pickMeter}
+            </div>
+          ) : null}
           <label className="flex items-center justify-between gap-3 py-2 border-t border-line text-sm">
-            <span className="text-muted shrink-0">读数</span>
-            <input
-              inputMode="decimal"
-              className="num w-32 text-right rounded-lg border border-line px-2 py-1"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onBlur={() => set({ centi: parseReading(text) })}
-            />
+            <span className="text-muted shrink-0">日期</span>
+            <input type="date" className="rounded-lg border border-line px-2 py-1" value={m.day} max={todayYmd} onChange={(e) => e.target.value && set({ day: e.target.value })} />
           </label>
           <label className="flex items-center justify-between gap-3 py-2 border-t border-line text-sm">
-            <span className="text-muted shrink-0">时间</span>
-            <input
-              type="datetime-local"
-              className="rounded-lg border border-line px-2 py-1"
-              value={toBjInput(at)}
-              max={toBjInput(now)}
-              onChange={(e) => {
-                // 桌面浏览器能敲出五六位的年份，解析出 NaN 就不改
-                const v = e.target.value ? fromBjInput(e.target.value) : NaN
-                if (Number.isFinite(v)) set({ at: v })
-              }}
-            />
+            <span className="text-muted shrink-0">度数</span>
+            <input inputMode="decimal" className="num w-32 text-right rounded-lg border border-line px-2 py-1" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => set({ centi: parseKwh(text) })} />
           </label>
         </div>
       ) : null}
@@ -667,7 +708,7 @@ function MeterCard({ m, readings, onSave }: { m: MeterDraft; readings: MeterRead
           <span className="text-xs text-income">已记上 ✓</span>
         ) : (
           <>
-            <span className={`text-[11px] ${problem ? 'text-expense' : 'text-muted'}`}>{problem ?? (p?.lower ? '换表的话照样记，这一段不算用电' : '')}</span>
+            <span className={`text-[11px] ${problem ? 'text-expense' : 'text-muted'}`}>{problem ?? ''}</span>
             <span className="flex gap-2 shrink-0">
               {openEdit ? (
                 <button type="button" className="rounded-full border border-line text-xs px-3 py-1" onClick={() => setOpenEdit(false)}>

@@ -94,16 +94,14 @@ function draftInput(o: Record<string, unknown>): DraftInput | null {
   }
 }
 
-/** 电表读数：读数只留数字和小数点（AI 可能写成 12345.6、"12,345.6"、"12345.6度"），真正的校验在 meter.parseReading */
+/** 用电（按天）：度数只留数字和小数点（AI 可能写成 9.17、"9.17度"、"1,234.5"），真正的校验在 powerDays.parseKwh */
 function meterInput(o: Record<string, unknown>): MeterInput | null {
-  const raw = typeof o.reading === 'number' && Number.isFinite(o.reading) ? String(o.reading) : str(o.reading, 20)
-  const reading = raw.replace(/[,，\s]/g, '').replace(/度$/, '')
-  if (!reading) return null
+  const raw = typeof o.kwh === 'number' && Number.isFinite(o.kwh) ? String(o.kwh) : str(o.kwh, 20)
+  const kwh = raw.replace(/[,，\s]/g, '').replace(/(千瓦时|kwh|度)$/i, '')
+  if (!kwh) return null
   const date = str(o.date, 10)
-  const tm = /^(\d{1,2}):(\d{2})$/.exec(str(o.time, 5))
-  const time = tm && Number(tm[1]) < 24 && Number(tm[2]) < 60 ? `${tm[1].padStart(2, '0')}:${tm[2]}` : ''
   const id = str(o.id, 4)
-  return { id: /^m\d{1,3}$/.test(id) ? id : '', reading, date: isYmd(date) ? date : '', time }
+  return { id: /^m\d{1,3}$/.test(id) ? id : '', meter: str(o.meter, 12), kwh, date: isYmd(date) ? date : '' }
 }
 
 function queryInput(o: Record<string, unknown>, todayYmd: string): QueryInput | null {

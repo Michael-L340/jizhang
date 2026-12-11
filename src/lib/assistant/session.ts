@@ -41,7 +41,7 @@ interface SessionState {
   lastActive: number
   bubbles: Bubble[]
   drafts: Draft[]
-  /** 电表读数卡片（2026-11-28），和记账卡片分开放，代号共用一个计数（d1、m2、d3…） */
+  /** 用电卡片（2026-11-28 读数，2026-12-11 起按天），和记账卡片分开放，代号共用一个计数（d1、m2、d3…） */
   meters: MeterDraft[]
   turns: ChatMsg[]
   nextId: number
