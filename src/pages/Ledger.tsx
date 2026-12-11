@@ -229,7 +229,7 @@ export function Ledger() {
     // 和扣储值列表一个叫法：备注，没备注就是分类名（二级）
     const nameOf = (r: Transaction) => r.note || (r.category_id ? catMap.get(r.category_id)?.name : undefined) || '储值'
     for (const c of uniqueCards(ppCards)) {
-      for (const p of c.parts) m.set(p.r.id, { tx: { ...p.r, amount: p.remain }, tag: '储值' })
+      for (const p of c.parts) m.set(p.r.id, { tx: { ...p.r, amount: p.remain }, tag: '摊销' })
       for (const u of c.uses) {
         const sub = `${u.cal ? '' : '扣 '}${nameOf(c.r)}储值`
         // 校准只改储值余额、不算收支：行上写那时实际差了多少，小标签写校准成多少

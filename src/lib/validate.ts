@@ -215,7 +215,7 @@ function prepaidFaceOf(v: unknown, fail: Fail): number | null {
 
 function prepaidClosedOf(v: unknown, fail: Fail): boolean | null {
   if (v === undefined || v === null) return null
-  if (typeof v !== 'boolean') fail(`的「不再抵扣」不对（读到 ${JSON.stringify(v)}），只能是 true、false 或留空`)
+  if (typeof v !== 'boolean') fail(`的「不再摊销」不对（读到 ${JSON.stringify(v)}），只能是 true、false 或留空`)
   return v as boolean
 }
 

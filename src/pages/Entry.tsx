@@ -433,7 +433,7 @@ function EntryForm() {
   }
   function togglePrepaid(on: boolean) {
     if (!on && ownTouched) {
-      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再摊销」')
       return
     }
     setPpOn(on)
@@ -447,7 +447,7 @@ function EntryForm() {
   }
   function togglePpUse(on: boolean) {
     if (on && ppOn && ownTouched) {
-      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再摊销」')
       return
     }
     setPpUseOn(on)
@@ -464,14 +464,14 @@ function EntryForm() {
   function toggleOffset(on: boolean) {
     // 开抵消会关掉储值：扣过的储值不能关，先说清楚（不然到保存才报）
     if (on && ppOn && ownTouched) {
-      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+      showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再摊销」')
       return
     }
     setOffset(on)
     setLinkId(null)
     setAdding(false)
     if (on && (ppOn || ppUseOn)) {
-      showToast(ppOn ? '已关闭储值' : '已关闭扣储值')
+      showToast(ppOn ? '已关闭摊销' : '已关闭扣储值')
       setPpOn(false)
       setPpUseOn(false)
       setPpUseId(null)
@@ -518,7 +518,7 @@ function EntryForm() {
       // canHide 而不是 !involvesCredit：里页面开了「外面隐藏」、切走 60 秒退回外页面再存，不能存成藏起来的
       // 储值、扣储值和这两样互斥（开关里保证）
       hidden: hidden && canHide ? true : null, is_offset: offset && catSide !== null ? true : null,
-      // 储值：到账金额（没填 = 和实付一样）；「不再抵扣」在扣储值的列表里长按改，这里原样带回去
+      // 储值：到账金额（没填 = 和实付一样）；「不再摊销」在扣储值的列表里长按改，这里原样带回去
       prepaid_face: ppCalOf ? cents : ppOn && ppSide ? (faceCents ?? cents) : null,
       prepaid_closed: ppOn && ppSide ? (editing?.prepaid_closed ?? null) : null,
       // 不带回去的话 api 写 null，用户在白条面板定的「算本期 / 算下期」就被抹了
@@ -539,9 +539,9 @@ function EntryForm() {
     if (type === 'transfer' && fromId === toId) return '转出和转入账户不能相同'
     if (onCredit && !instOk) return `分期期数应为1–${INST_MAX}的整数`
     if (onCredit && instOk && instN > cents) return '每期金额不能少于¥0.01'
-    if (editing && ownTouched && (!ppOn || type !== editing.type)) return '这笔储值已经扣过，不能取消储值或改类型'
+    if (editing && ownTouched && (!ppOn || type !== editing.type)) return '这笔储值已经扣过，不能取消摊销或改类型'
     if (ppOn && ppSide) {
-      if (involvesCredit) return '白条不能做储值'
+      if (involvesCredit) return '白条不能做摊销'
       if (faceText.trim() !== '' && (faceCents === null || faceCents <= 0)) return '请输入正确的到账金额'
       const face = faceCents ?? cents
       if (face < cents) return '到账不能比实付少'
@@ -909,7 +909,7 @@ function EntryForm() {
             ) : null}
             {ppOn && canPrepaid ? (
               <button type="button" className="chip on shrink-0" onClick={() => togglePrepaid(false)}>
-                储值
+                摊销
               </button>
             ) : null}
             {ppUseOn && ppSide ? (
@@ -943,10 +943,10 @@ function EntryForm() {
                       ) : null}
                       {canPrepaid ? (
                         <div className="flex items-center justify-between gap-3 py-2.5 border-t border-line">
-                          <span>储值</span>
+                          <span>摊销</span>
                           <Switch
                             on={ppOn}
-                            label="储值"
+                            label="摊销"
                             onChange={(v) => {
                               togglePrepaid(v)
                               setMenuOpen(false)
@@ -975,11 +975,11 @@ function EntryForm() {
                             label="外面隐藏"
                             onChange={(v) => {
                               if (v && ppOn && ownTouched) {
-                                showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再抵扣」')
+                                showToast('这笔储值已经扣过，不能取消。不用了请在扣储值的列表里长按它，选「不再摊销」')
                                 return
                               }
                               setHidden(v)
-                              if (v && (ppOn || ppUseOn)) showToast(ppOn ? '已关闭储值' : '已关闭扣储值')
+                              if (v && (ppOn || ppUseOn)) showToast(ppOn ? '已关闭摊销' : '已关闭扣储值')
                               if (v) {
                                 if (ppUseOn && accountId === null) setAccountId(mem.accountId === NO_ACCOUNT ? null : mem.accountId)
                                 setPpOn(false)
@@ -1039,7 +1039,7 @@ function EntryForm() {
             }}
             onSetClosed={async (c, closed) => {
               const ok = await txBatch(closeEdits(c, closed).map((row) => ({ op: 'edit' as const, row })))
-              if (ok) showToast(closed ? `${ppName(c.r)} · 不再抵扣` : `${ppName(c.r)} · 已恢复抵扣`)
+              if (ok) showToast(closed ? `${ppName(c.r)} · 不再摊销` : `${ppName(c.r)} · 已恢复摊销`)
             }}
             onMerge={async (target, others) => {
               const ok = await txBatch(mergeEdits(vtxs, target, others).map((row) => ({ op: 'edit' as const, row })))

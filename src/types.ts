@@ -97,7 +97,7 @@ export interface Transaction {
    * 可选字段：**编辑页改这一笔要原样带回去**，漏带 api 就写 null，储值就没了。
    */
   prepaid_face?: number | null
-  /** 0018：储值「不再抵扣」：扣储值的列表里不再列它，已经扣过的照算 */
+  /** 0018：储值「不再摊销」：扣储值的列表里不再列它，已经扣过的照算 */
   prepaid_closed?: boolean | null
   created_at: string // ISO
   /**

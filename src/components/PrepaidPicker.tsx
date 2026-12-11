@@ -1,5 +1,5 @@
 // 扣储值：选扣哪一笔（用户 2026-12-10 看可点原型定的）。
-// 列表本身就是储值的「入口」：在这里看每笔余额；长按一行 →「不再抵扣」/「恢复抵扣」/「校准余额」。
+// 列表本身就是储值的「入口」：在这里看每笔余额；长按一行 →「不再摊销」/「恢复摊销」/「校准余额」。
 // 不另做储值页（用户：「我不是如果要抵扣，需要选择抵扣哪一个，就在那里不就可以看到全部吗」）。
 import { useRef, useState } from 'react'
 import { Sheet } from './Sheet'
@@ -118,7 +118,7 @@ export function PrepaidPicker({ open, onClose, open_, closed, chosenId, nameOf, 
         {closed.length ? (
           <>
             <button type="button" className="text-xs text-muted px-1 pt-3 pb-1" onClick={() => setShowClosed(!showClosed)}>
-              不再抵扣 · {closed.length}笔 {showClosed ? '▴' : '▾'}
+              不再摊销 · {closed.length}笔 {showClosed ? '▴' : '▾'}
             </button>
             {showClosed ? <div className="card divide-y divide-line overflow-hidden">{closed.map((c) => row(c, true))}</div> : null}
           </>
@@ -137,7 +137,7 @@ export function PrepaidPicker({ open, onClose, open_, closed, chosenId, nameOf, 
                 setMenu(null)
               }}
             >
-              {menu.closed ? '恢复抵扣' : '不再抵扣'}
+              {menu.closed ? '恢复摊销' : '不再摊销'}
             </button>
             {menu.closed ? null : (
               <button
@@ -255,7 +255,7 @@ export function PrepaidPicker({ open, onClose, open_, closed, chosenId, nameOf, 
               <span className="flex-1 min-w-0 truncate">
                 {nameOf(c.r)}
                 <span className="text-muted text-sm"> · {md(c.r.date)}</span>
-                {c.closed ? <span className="text-muted text-xs"> · 不再抵扣</span> : null}
+                {c.closed ? <span className="text-muted text-xs"> · 不再摊销</span> : null}
               </span>
               <span className="num text-[15px] shrink-0">余¥{fmtYuan(c.left)}</span>
             </button>

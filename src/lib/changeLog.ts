@@ -120,8 +120,8 @@ const FIELDS: [keyof Transaction, string][] = [
   ['settle_parts', '勾选'],
   ['due_shift', '账期'],
   ['hidden', '外面隐藏'],
-  ['prepaid_face', '储值'],
-  ['prepaid_closed', '不再抵扣'],
+  ['prepaid_face', '摊销'],
+  ['prepaid_closed', '不再摊销'],
 ]
 
 export interface FieldChange {

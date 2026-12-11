@@ -150,7 +150,7 @@ describe('储值：例子', () => {
     const cb = [C, c1, up, c2]
     expect(prepaidGuard(cb, cb.filter((t) => t.id !== up.id))).toMatch(/余额不够/)
     // 扣过的储值：恢复成普通支出、改类型、删掉
-    expect(prepaidGuard(cb, cb.map((t) => (t.id === C.id ? { ...t, prepaid_face: null } : t)))).toMatch(/取消储值/)
+    expect(prepaidGuard(cb, cb.map((t) => (t.id === C.id ? { ...t, prepaid_face: null } : t)))).toMatch(/取消摊销/)
     expect(prepaidGuard(cb, cb.map((t) => (t.id === C.id ? { ...t, type: 'income' as const } : t)))).toMatch(/改类型/)
     expect(prepaidGuard(cb, cb.filter((t) => t.id !== C.id))).toMatch(/不能删除/)
     // 到账改得比已经扣掉的还少

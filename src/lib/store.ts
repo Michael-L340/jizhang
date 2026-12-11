@@ -200,7 +200,7 @@ export interface State extends Snapshot {
    */
   changeGroup: <T>(fn: () => Promise<T>) => Promise<T>
   /**
-   * 几条流水一起写、记成修改记录的一行，储值总闸按整组改完的样子查一次（合并、取消合并、不再抵扣、恢复修改记录）。
+   * 几条流水一起写、记成修改记录的一行，储值总闸按整组改完的样子查一次（合并、取消合并、不再摊销、恢复修改记录）。
    * 拦下了一条都不写；写的时候有一条失败就停，返回 false。
    */
   txBatch: (ops: readonly TxOp[]) => Promise<boolean>

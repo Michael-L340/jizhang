@@ -85,7 +85,7 @@ export interface PrepaidCard {
   /** 已经用掉的（到账 − 余额；校准多了可以是负的） */
   used: number
   uses: PrepaidUse[]
-  /** 整组都「不再抵扣」 */
+  /** 整组都「不再摊销」 */
   closed: boolean
 }
 
@@ -259,7 +259,7 @@ export function prepaidBook(book: Transaction[]): Transaction[] {
   return book.flatMap((t) => rep.get(t.id) ?? [t])
 }
 
-/** 扣储值时列哪几组：同一边、没有整组「不再抵扣」的（正在扣的那组不管关没关都列）；selfId 所在的那组不列 */
+/** 扣储值时列哪几组：同一边、没有整组「不再摊销」的（正在扣的那组不管关没关都列）；selfId 所在的那组不列 */
 export function prepaidChoices(cards: ReadonlyMap<string, PrepaidCard>, type: 'expense' | 'income', opts: { selfId?: string; keep?: string | null } = {}): { open: PrepaidCard[]; closed: PrepaidCard[] } {
   const self = opts.selfId ? cards.get(opts.selfId) : undefined
   const kept = opts.keep ? cards.get(opts.keep) : undefined
@@ -276,7 +276,7 @@ export function prepaidBlocksDelete(book: readonly Transaction[], id: string): s
   if (!t || !isPrepaid(t)) return null
   // 和总闸同一个判断（合并过的整组一起看），确认框弹出来之前就说清楚
   const why = prepaidGuard(book, book.filter((x) => x.id !== id))
-  return why && /不能删除|取消合并/.test(why) ? `${why}。不用了请在扣储值的列表里长按它，选「不再抵扣」` : why
+  return why && /不能删除|取消合并/.test(why) ? `${why}。不用了请在扣储值的列表里长按它，选「不再摊销」` : why
 }
 
 const mdOf = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
@@ -302,7 +302,7 @@ export function prepaidDateProblem(book: readonly Transaction[], t: Transaction,
 }
 
 /**
- * 合并：把 others 这几组并到 target 那组。返回要改的记录（各组的「头」指向 target 那组的头；并进来的一律恢复抵扣）。
+ * 合并：把 others 这几组并到 target 那组。返回要改的记录（各组的「头」指向 target 那组的头；并进来的一律恢复摊销）。
  * 「头」= 组里自己没指向组内别的那笔。
  * 以前单独给某一组做过的校准，存的是「那一组校准成多少」；并起来之后它会被当成整组的余额、吞掉别的组的钱
  * （2026-12-10 复查抓到的），所以一起换算成「那一刻这几组加起来是多少」，合并前后每一刻的余额不变。
@@ -345,7 +345,7 @@ export function unmergeEdits(card: PrepaidCard): Transaction[] {
   return card.parts.filter((p) => p.r.settles?.length).map((p) => ({ ...p.r, settles: null }))
 }
 
-/** 「不再抵扣 / 恢复抵扣」：整组一起改 */
+/** 「不再摊销 / 恢复摊销」：整组一起改 */
 export function closeEdits(card: PrepaidCard, closed: boolean): Transaction[] {
   return card.parts.filter((p) => p.closed !== closed).map((p) => ({ ...p.r, prepaid_closed: closed ? true : null }))
 }
@@ -382,7 +382,7 @@ export function prepaidGuard(before: readonly Transaction[], after: readonly Tra
       if (!(p.real > 0 || p.cal !== 0 || hit.has(p.r.id))) continue
       const now = aById.get(p.r.id)
       if (!now) return c.parts.length > 1 ? `「${nameOf(p.r)}」合并后已经扣过，不能删除` : `「${nameOf(p.r)}」已经扣过，不能删除`
-      if (!isPrepaid(now) || now.type !== p.r.type) return `「${nameOf(p.r)}」已经扣过，不能取消储值或改类型`
+      if (!isPrepaid(now) || now.type !== p.r.type) return `「${nameOf(p.r)}」已经扣过，不能取消摊销或改类型`
     }
     if (c.parts.length > 1 && c.uses.length) {
       const live = c.parts.filter((p) => aById.has(p.r.id))
