@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { HelpTip } from '../components/HelpTip'
 import { Sheet } from '../components/Sheet'
@@ -31,6 +31,9 @@ export function Salary() {
   const plan = useMemo(() => parsePlan(stored), [stored])
   const run = useMemo(() => runPlan(plan), [plan])
   const [editing, setEditing] = useState<Editing | null>(null)
+  /** 横条上点中的是第几段（planShares 的下标）；单子一改就收起，免得下标对到别的项上 */
+  const [pick, setPick] = useState<number | null>(null)
+  useEffect(() => setPick(null), [stored])
   const fullItems = itemCount(plan) >= MAX_ITEMS
 
   const save = (p: SalaryPlan) => {
@@ -59,7 +62,7 @@ export function Salary() {
         </span>
       </div>
 
-      <div className="card p-4 mb-3">
+      <div className="card p-4 mb-3" onClick={() => setPick(null)}>
         <div className="text-xs text-muted">最终剩余</div>
         <div className={`num text-3xl font-bold ${run.final < 0 ? 'text-expense' : ''}`}>¥{planYuan(run.final)}</div>
         <button type="button" className="mt-1 text-sm text-muted flex items-center gap-1" onClick={() => setEditing({ kind: 'income' })}>
@@ -67,17 +70,27 @@ export function Salary() {
         </button>
         {plan.income && itemCount(plan) ? (
           <>
-            <div className="flex h-2.5 rounded-full overflow-hidden bg-line mt-3">
-              {shares.map((s, i) => (
-                <span key={i} style={{ width: `${s.ratio * 100}%`, background: s.rest ? 'var(--color-brand)' : colorOf(s.name) }} />
-              ))}
+            {/* 点横条上的一段（或底下的图例），那一段正上方浮一个气泡写名称和金额（样子同统计页提示框），其余几段变淡；再点一下或点卡片别处收起（用户 2026-12-14 选的「气泡」） */}
+            <div className="relative mt-3">
+              <div className="flex h-2.5 rounded-full overflow-hidden bg-line">
+                {shares.map((s, i) => (
+                  <span key={i} className="transition-opacity" style={{ width: `${s.ratio * 100}%`, background: s.rest ? 'var(--color-brand)' : colorOf(s.name), opacity: pick === null || pick === i ? 1 : 0.3 }} />
+                ))}
+              </div>
+              {/* 横条只有 10px 高，手指点不准：上下各多出 10px 的透明点击区 */}
+              <div className="absolute inset-x-0 -top-2.5 -bottom-2.5 flex">
+                {shares.map((s, i) => (
+                  <button key={i} type="button" aria-label={s.name || '未命名'} style={{ width: `${s.ratio * 100}%` }} onClick={(e) => (e.stopPropagation(), setPick(pick === i ? null : i))} />
+                ))}
+              </div>
+              {pick !== null && shares[pick] ? <Bubble share={shares[pick]} color={shares[pick].rest ? 'var(--color-brand)' : colorOf(shares[pick].name)} center={shares.slice(0, pick).reduce((n, x) => n + x.ratio, 0) + shares[pick].ratio / 2} /> : null}
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2.5 text-[11px] text-muted">
               {shares.map((s, i) => (
-                <span key={i} className="flex items-center gap-1.5">
+                <button key={i} type="button" className={`flex items-center gap-1.5 ${pick === i ? 'text-ink font-semibold' : ''}`} onClick={(e) => (e.stopPropagation(), setPick(pick === i ? null : i))}>
                   <i className="w-2 h-2 rounded-full" style={{ background: s.rest ? 'var(--color-brand)' : colorOf(s.name) }} />
                   {s.name || '未命名'} {Math.round(s.ratio * 100)}%
-                </span>
+                </button>
               ))}
             </div>
           </>
@@ -120,6 +133,24 @@ export function Salary() {
       )}
 
       <EditSheet editing={editing} plan={plan} onClose={() => setEditing(null)} onSave={save} />
+    </div>
+  )
+}
+
+/**
+ * 横条上方的气泡。center = 那一段中点在整条里的位置（0–1）。
+ * 气泡用 left = center、再往左挪自身宽度的 center 倍：靠左的段气泡往右伸、靠右的往左伸，永远不出卡片。
+ */
+function Bubble({ share, center, color }: { share: { name: string; cents: number }; center: number; color: string }) {
+  const pct = `${Math.min(1, Math.max(0, center)) * 100}%`
+  // 样子照统计页饼图的提示框（用户 2026-12-14 拿截图要的「类似这种」）：白底、那一段颜色的细边、圆点 + 名称 + 金额
+  return (
+    <div className="absolute pointer-events-none" style={{ bottom: '100%', marginBottom: 8, zIndex: 10, left: pct, transform: `translateX(-${pct})` }}>
+      <div className="flex items-center gap-2 bg-card px-3 py-1.5 whitespace-nowrap text-sm" style={{ border: `1px solid ${color}`, borderRadius: 6, boxShadow: '0 2px 10px rgba(0,0,0,0.12)' }}>
+        <i className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: color }} />
+        <span className="text-muted">{share.name || '未命名'}</span>
+        <span className="num font-semibold text-muted ml-2">¥{planYuan(share.cents)}</span>
+      </div>
     </div>
   )
 }
