@@ -16,6 +16,8 @@ import { newId } from '../lib/id'
 import { guessIcon } from '../lib/icons'
 import { calcDelta, fmtYuan, parseYuan } from '../lib/money'
 import { useActiveAccounts, useStore } from '../lib/store'
+import { salaryPlanValue } from '../lib/prefs'
+import { isEmptyPlan, parsePlan, planYuan, runPlan } from '../lib/salaryPlan'
 import type { Account, Transaction } from '../types'
 
 export function Accounts() {
@@ -24,6 +26,11 @@ export function Accounts() {
   const removeTx = useStore((s) => s.removeTx)
   const editTx = useStore((s) => s.editTx)
   const showToast = useStore((s) => s.showToast)
+  const salaryValue = useStore((s) => salaryPlanValue(s.prefs))
+  const salaryPlan = useMemo(() => {
+    const p = parsePlan(salaryValue)
+    return isEmptyPlan(p) ? null : p
+  }, [salaryValue])
   const syncFailed = useStore((s) => s.syncFailed)
   const syncError = useStore((s) => s.syncError)
   const syncRetrying = useStore((s) => s.syncRetrying)
@@ -998,6 +1005,21 @@ export function Accounts() {
           </div>
         </div>
       ) : null}
+
+      {/* 收入分配方案（2026-12-14，用户：放到账户页最底下）：只做计算、不动账本，点进 /salary */}
+      <Link to="/salary" className="card p-4 mt-3 flex items-center gap-3">
+        <span className="flex-1 min-w-0">
+          <span className="block font-medium">收入分配方案</span>
+          <span className="block text-xs text-muted">{salaryPlan ? `到手 ${planYuan(salaryPlan.income)}` : '未填写'}</span>
+        </span>
+        {salaryPlan ? (
+          <span className="text-right">
+            <span className="block text-[11px] text-muted">最终剩余</span>
+            <span className={`block num text-lg font-semibold ${runPlan(salaryPlan).final < 0 ? 'text-expense' : ''}`}>{planYuan(runPlan(salaryPlan).final)}</span>
+          </span>
+        ) : null}
+        <span className="text-muted">›</span>
+      </Link>
 
       {/* 白条弹层：本期小结 + 分期明细 + 底栏记还款 + 核对待还（2026-12-01 用户看可点原型定的） */}
       <Sheet

@@ -13,7 +13,7 @@ import { parseMeters, type MeterSpec } from './powerDays'
 import type { Pref } from '../types'
 
 export type NumPrefKey = 'power.avgDays' | 'power.hourDays' | 'power.weekdayWeeks' | 'power.usageDays' | 'power.usageSegs'
-export type PrefKey = NumPrefKey | 'power.price' | 'power.meters' | 'credit.byRepay' | 'credit.interestCat'
+export type PrefKey = NumPrefKey | 'power.price' | 'power.meters' | 'credit.byRepay' | 'credit.interestCat' | 'plan.salary'
 
 export interface NumPrefSpec {
   key: NumPrefKey
@@ -136,6 +136,13 @@ export const INTEREST_CAT_PREF = { key: 'credit.interestCat', id: '70726566-0000
  * value 是 JSON（powerDays.serializeMeters）。没有这一行 = 一块「电表」：以前填过电价就按那个单价算（上线那一刻界面上的钱不变），没填过按深圳阶梯。
  */
 export const METERS_PREF = { key: 'power.meters', id: '70726566-0000-4000-8000-000000000009' } as const
+
+/** 账户页「收入分配方案」那张单子（2026-12-14，lib/salaryPlan.ts 的紧凑格式）。没有这一行 = 空单子 */
+export const SALARY_PREF = { key: 'plan.salary', id: '70726566-0000-4000-8000-00000000000a' } as const
+
+export function salaryPlanValue(prefs: readonly Pref[]): string | undefined {
+  return rowOf(prefs, SALARY_PREF.id)?.value
+}
 
 export function metersOf(prefs: readonly Pref[]): MeterSpec[] {
   const row = rowOf(prefs, METERS_PREF.id)
