@@ -5,14 +5,18 @@ import { CatIcon } from './CatIcon'
 import { catMapOf, catPathOf, childrenOf, lastAccountByParent } from '../lib/assistant/book'
 import { catSideOf, draftProblem, draftToTx, makeDraft, ppNameOf, ppOpenCards, ppSimOf, type Draft, type DraftCtx } from '../lib/assistant/drafts'
 import { prepaidCards } from '../lib/prepaid'
-import { dailySeries, factsOf, ledgerLinkOf, originOf, queryOf, refundsByOrigin, type Query } from '../lib/assistant/facts'
+import { dailySeries, factsOf, ledgerLinkOf, queryOf, type Query } from '../lib/assistant/facts'
 import { safeOptions, safeReply } from '../lib/assistant/guard'
 import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, type MeterDraft } from '../lib/assistant/meterDraft'
-import { normNote, oneoffSpends } from '../lib/assistant/oneoff'
+import type { Part } from '../lib/assistant/fill'
+import { sourceRows } from '../lib/assistant/source'
+import { oneoffNet } from '../lib/assistant/lookup'
+import { normNote } from '../lib/assistant/oneoff'
 import { intentSystem } from '../lib/assistant/prompt'
 import type { QueryInput } from '../lib/assistant/protocol'
+import { md, rangeText, type Fact } from '../lib/assistant/registry'
 import { runTurn } from '../lib/assistant/run'
-import { addBubble, ensureFresh, getDraft, getMeter, idOfRef, newDraftKey, newMeterKey, patchBubble, pushTurns, putDraft, putMeter, refOf, resetSession, touch, useAssistant, type Block } from '../lib/assistant/session'
+import { addBubble, ensureFresh, getDraft, getMeter, newDraftKey, newMeterKey, patchBubble, pushTurns, putDraft, putMeter, remember, resetSession, touch, useAssistant, type Block } from '../lib/assistant/session'
 import { fmtDateRel, fmtDateZh, nowIso, today } from '../lib/date'
 import { outerBook, outerList } from '../lib/facade'
 import { guessIcon } from '../lib/icons'
@@ -80,6 +84,7 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
   )
   const [busy, setBusy] = useState(false)
   const ctlRef = useRef<AbortController | null>(null)
+  const sending = useRef(false)
   const listRef = useRef<HTMLDivElement>(null)
   // 键盘弹起时整个弹层摆进键盘上面看得见的那块，输入框贴着键盘；最新的消息跟着露出来
   const kb = useKeyboardViewport(true)
@@ -124,7 +129,10 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
 
   async function send(raw: string) {
     const msg = raw.trim()
-    if (!msg || busy) return
+    // 用 ref 锁：busy 要等重画才生效，同一下点两次会发两遍
+    if (!msg || sending.current) return
+    // 语音填进来的不受输入框长度限制：说一声，不悄悄截掉后半段
+    if (msg.length > MSG_MAX) return useStore.getState().showToast(`一次最多${MSG_MAX}字`)
     ensureFresh(mode)
     touch()
     // 还在听就作废：不然发出去之后晚到的字又填回输入框
@@ -139,8 +147,10 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
     }
     const gen = useAssistant.getState().gen
     const bid = addBubble({ who: 'bot', text: '', blocks: [], waiting: true })
+    remember(pool)
     const ctl = new AbortController()
     ctlRef.current = ctl
+    sending.current = true
     setBusy(true)
     const alive = () => useAssistant.getState().gen === gen && !ctl.signal.aborted
     try {
@@ -148,17 +158,19 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
       const names = (side: 'expense' | 'income') => [...new Set(ppOpenCards(ctx, side).flatMap((c) => c.parts.map((p) => ppNameOf(p.r, cats))))]
       const prepaid = { expense: names('expense'), income: names('income'), nameOf: (id: string) => { const c = cards.get(id); return c ? ppNameOf(c.r, cats) : '' } }
       const system = intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, meterSpecs, prepaid, inner: mode === 'inner', todayYmd: td })
-      const { intent, turns, doubts } = await runTurn({
+      const { intent, turns, parts, text: said, facts } = await runTurn({
         ask: (stage, msgs) => useStore.getState().askAssistant(stage, msgs, ctl.signal),
         system,
         turns: useAssistant.getState().turns,
         msg,
-        look: { book: otxs, pool, cats, accounts: allAccounts, meterDays, meterSpecs, avgDays, todayYmd: td, refOf },
+        look: { book: otxs, pool, cats, accounts: allAccounts, meterDays, meterSpecs, avgDays, todayYmd: td, facts: useAssistant.getState().facts, byRepay: byRepay !== null },
+        stopped: () => !alive(),
         onLook: (label) => {
           if (alive()) patchBubble(bid, { doing: safeReply(label, mode) === label ? `正在查：${label}` : '正在查账' })
         },
       })
       if (!alive()) return
+      if (intent) useAssistant.setState({ facts })
       if (!intent) {
         patchBubble(bid, { waiting: false, text: '未能理解，请换个说法。' })
         return
@@ -192,9 +204,8 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
         }
       }
       if (cardKeys.length) blocks.unshift({ kind: 'cards', keys: cardKeys })
-      const txIds = [...new Set(intent.refs.flatMap((r) => idOfRef(r) ?? []))]
-      if (txIds.length) blocks.unshift({ kind: 'refs', txIds })
-      patchBubble(bid, { waiting: false, text: safeReply(intent.reply, mode), blocks, doubts })
+      const safe = safeReply(said, mode)
+      patchBubble(bid, { waiting: false, text: safe, parts: safe === said ? parts : undefined, blocks })
     } catch (e) {
       if (useAssistant.getState().gen !== gen) return
       const k = e instanceof AssistantError ? e.kind : 'upstream'
@@ -202,6 +213,7 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
       patchBubble(bid, { waiting: false, text: say, blocks: k === 'timeout' || k === 'network' ? [{ kind: 'fallback' }] : [] })
     } finally {
       if (ctlRef.current === ctl) ctlRef.current = null
+      sending.current = false
       setBusy(false)
     }
   }
@@ -272,8 +284,7 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
               </div>
             ) : (
               <div key={b.id} className="self-start w-[94%] rounded-2xl rounded-bl-md bg-bg px-3.5 py-2.5 text-[15px] leading-relaxed">
-                {b.text ? <div className="whitespace-pre-wrap break-words">{b.text}</div> : null}
-                {b.doubts?.length ? <div className="text-xs text-expense mt-1">未能核对：{b.doubts.join('、')}</div> : null}
+                {b.parts ? <Said parts={b.parts} pool={pool} cats={cats} accounts={allAccounts} go={(to) => { onClose(); nav(to) }} /> : b.text ? <div className="whitespace-pre-wrap break-words">{b.text}</div> : null}
                 {b.waiting ? (
                   <div className="text-xs text-muted mt-1 flex items-center gap-2">
                     {b.doing ?? '思考中'}…
@@ -320,6 +331,7 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
             aria-label="对助手说"
             className="flex-1 rounded-xl border border-line px-3 resize-none bg-card"
             style={{ height: 44, lineHeight: '22px', paddingTop: 10, paddingBottom: 10, overflowY: 'hidden' }}
+            maxLength={MSG_MAX}
             value={text}
             onChange={(e) => {
               setText(e.target.value)
@@ -341,6 +353,109 @@ function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: stri
       </div>
     </div>,
     document.body,
+  )
+}
+
+/** 一次最多说多少字：服务端单条有上限，语音、粘贴一大段会被拒 */
+const MSG_MAX = 2000
+
+/** 助手的话：里面的数都是 App 填的，点一下看它由哪几笔组成（再点一下收起） */
+function Said({ parts, ...p }: { parts: Part[]; pool: Transaction[]; cats: Category[]; accounts: Account[]; go: (to: string) => void }) {
+  const [on, setOn] = useState<number | null>(null)
+  const facts = useAssistant((s) => s.facts)
+  const sel = on === null ? null : parts[on]
+  const f = sel && typeof sel !== 'string' ? facts.get(sel.key) : undefined
+  return (
+    <>
+      <div className="whitespace-pre-wrap break-words">
+        {parts.map((x, i) =>
+          typeof x === 'string' ? (
+            x
+          ) : (
+            <span key={i} role="button" className={`underline decoration-dotted decoration-brand decoration-1 underline-offset-4 ${on === i ? 'bg-brand-soft rounded' : ''}`} onClick={() => setOn(on === i ? null : i)}>
+              {x.text}
+            </span>
+          ),
+        )}
+      </div>
+      {f && typeof sel === 'object' ? <Source f={f} facet={sel?.facet} {...p} /> : null}
+    </>
+  )
+}
+
+const SOURCE_MAX = 20
+
+function Source({ f, facet, pool, cats, accounts, go }: { f: Fact; facet?: string; pool: Transaction[]; cats: Category[]; accounts: Account[]; go: (to: string) => void }) {
+  const byId = catMapOf(cats)
+  const v = facet ? f.facets[facet] : undefined
+  // 明细是主数的；点「上期」「原价」「总欠款」这些时只写这一项，不拿主数的明细充数
+  const own = !facet || ['占', '日均', '笔数', '天数'].includes(facet)
+  const { rows, gone } = useMemo(() => (own ? sourceRows(f, pool, accounts) : { rows: [], gone: 0 }), [own, f, pool, accounts])
+  const rest = rows.slice(SOURCE_MAX)
+  const line = 'pt-1.5 mt-1.5 border-t border-line num flex justify-between gap-2'
+  return (
+    <div className="rounded-xl border border-line bg-card px-2.5 py-2 mt-2 text-xs">
+      {/* 点的是「占比」「上期」「原价」：先写这一项，底下才是主数和它的明细 */}
+      {v ? (
+        <div className="flex justify-between gap-2 num pb-1.5 mb-1.5 border-b border-line">
+          <span className="text-muted">
+            {facet === '占' ? `占${v.of}` : facet}
+            {v.range ? ` · ${rangeText(v.range)}` : v.diff && f.vs ? ` · ${rangeText(f.vs)}` : ''}
+          </span>
+          <span className="shrink-0">
+            {v.diff && v.n ? (v.n > 0 ? '多' : '少') : ''}
+            {v.text}
+          </span>
+        </div>
+      ) : null}
+      <div className="flex justify-between gap-2 num">
+        <span className="text-muted">
+          {f.side === 'user' && !f.note ? '你说的数' : f.name}
+          {f.range ? ` · ${rangeText(f.range)}` : f.date ? ` · ${md(f.date)}` : ''}
+        </span>
+        <span className="shrink-0">{f.main.text}</span>
+      </div>
+      {f.note ? <div className="text-muted mt-1 num">{f.note}</div> : null}
+      {rows.slice(0, SOURCE_MAX).map(({ key, t, acc, day, cents }) => {
+        const c = t ? catPathOf(t, byId) : null
+        const name = acc ?? (normNote(t!.note) || c?.child?.name || c?.parent.name || (t!.type === 'transfer' ? '转账' : '未分类'))
+        const text = (
+          <>
+            <span className="truncate">
+              {day ? `${md(day)} ` : ''}
+              {name}
+              {t?.is_offset ? ` · ${t.type === 'income' ? '退款' : '垫付'}` : ''}
+              {t && day && t.date !== day && !t.is_offset ? ` · ${md(t.date)}下单` : ''}
+            </span>
+            <span className="shrink-0">
+              {fmtYuan(cents)}
+              {t ? ' ›' : ''}
+            </span>
+          </>
+        )
+        return t ? (
+          <button key={key} type="button" className={`w-full text-left ${line}`} onClick={() => go(`/ledger?date=${t.date}`)}>
+            {text}
+          </button>
+        ) : (
+          <div key={key} className={line}>
+            {text}
+          </div>
+        )
+      })}
+      {rest.length ? (
+        <div className={`${line} text-muted`}>
+          <span>其余{rest.length}笔</span>
+          <span>{fmtYuan(rest.reduce((s, x) => s + x.cents, 0))}</span>
+        </div>
+      ) : null}
+      {gone ? (
+        <div className={`${line} text-muted`}>
+          <span>后来改过或删掉的</span>
+          <span>{fmtYuan(gone)}</span>
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -379,7 +494,6 @@ function BlockView(p: BlockProps) {
         ))}
       </div>
     )
-  if (blk.kind === 'refs') return <TxLinks txs={blk.txIds.map((id) => p.otxs.find((t) => t.id === id)).filter((t): t is Transaction => Boolean(t))} cats={p.cats} go={p.go} book={p.otxs} />
   if (blk.kind === 'oneoff') return <OneoffCard {...p} from={blk.from} to={blk.to} />
   if (blk.kind === 'query') return <QueryCard {...p} q={blk.q} chart={blk.chart} />
   // 记账卡片（d几）和用电卡片（m几）按 AI 出的顺序排在一起
@@ -816,27 +930,21 @@ function MeterCard({ m, rows, specs, avgDays, todayYmd, onSave }: { m: MeterDraf
   )
 }
 
-/** book 给了就按实付写（指定了抵哪一笔的退款扣掉），旁边注明退了多少 */
-function TxLinks({ txs, cats, go, book }: { txs: Transaction[]; cats: Category[]; go: (to: string) => void; book?: Transaction[] }) {
+/** 按实付写（指定了抵哪一笔的退款扣掉），旁边注明退了多少 */
+function TxLinks({ items, cats, go }: { items: { t: Transaction; net: number; back: number }[]; cats: Category[]; go: (to: string) => void }) {
   const byId = catMapOf(cats)
-  const back = useMemo(() => (book ? refundsByOrigin(book) : new Map<string, number>()), [book])
-  if (!txs.length) return null
   return (
     <div className="flex flex-col gap-1.5 mt-2">
-      {txs.map((t) => {
+      {items.map(({ t, net, back }) => {
         const p = catPathOf(t, byId)
-        const name = normNote(t.note) || p?.child?.name || p?.parent.name || '未分类'
         return (
           <button key={t.id} type="button" className="flex items-center justify-between rounded-lg bg-card border border-line px-2.5 py-1.5 text-xs text-left" onClick={() => go(`/ledger?date=${t.date}`)}>
             <span className="text-muted truncate num">
-              {fmtDateZh(t.date, false)} · {name}
-              {back.get(originOf(t)) ? ` · 已退${fmtYuan(back.get(originOf(t))!)}` : ''}
+              {fmtDateZh(t.date, false)} · {normNote(t.note) || p?.child?.name || p?.parent.name || '未分类'}
+              {back ? ` · 已退${fmtYuan(back)}` : ''}
             </span>
             <span className="num shrink-0 ml-2">
-              <span className={t.type === 'income' && !t.is_offset ? 'text-income' : 'text-expense'}>
-                {t.type === 'income' ? '+' : '-'}
-                {fmtYuan(Math.abs(t.amount - (back.get(originOf(t)) ?? 0)))}
-              </span>
+              <span className="text-expense">-{fmtYuan(net)}</span>
               <span className="text-brand-ink"> ›</span>
             </span>
           </button>
@@ -845,8 +953,6 @@ function TxLinks({ txs, cats, go, book }: { txs: Transaction[]; cats: Category[]
     </div>
   )
 }
-
-const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
 
 function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
   const { q } = p
@@ -909,8 +1015,8 @@ function QueryCard(p: BlockProps & { q: Query; chart: boolean }) {
 }
 
 function OneoffCard(p: BlockProps & { from: string; to: string }) {
-  const items = useMemo(() => oneoffSpends(p.otxs, p.cats, p.from, p.to), [p.otxs, p.cats, p.from, p.to])
-  const total = items.reduce((s, t) => s + t.amount, 0)
+  const items = useMemo(() => oneoffNet(p.otxs, p.cats, p.from, p.to), [p.otxs, p.cats, p.from, p.to])
+  const total = items.reduce((s, x) => s + x.net, 0)
   return (
     <div className="rounded-xl border border-line bg-card px-3 py-2.5 mt-2">
       <div className="text-xs text-muted">
@@ -920,7 +1026,7 @@ function OneoffCard(p: BlockProps & { from: string; to: string }) {
         <span className="num text-[22px] font-semibold text-expense">{fmtYuan(total)}</span>
         <span className="text-xs text-muted">{items.length}笔</span>
       </div>
-      {items.length ? <TxLinks txs={items.slice(0, 12)} cats={p.cats} go={p.go} /> : <div className="text-xs text-muted mt-1">此时段无一次性开支</div>}
+      {items.length ? <TxLinks items={items.slice(0, 12)} cats={p.cats} go={p.go} /> : <div className="text-xs text-muted mt-1">此时段无一次性开支</div>}
       {items.length > 12 ? <div className="text-[11px] text-muted mt-1">仅列出金额最大的12笔</div> : null}
     </div>
   )

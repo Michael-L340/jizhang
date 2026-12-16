@@ -661,6 +661,8 @@ export class AssistantError extends Error {
  */
 export async function callAssistant(stage: 'intent' | 'analysis', messages: AssistantMsg[], signal?: AbortSignal, timeoutMs = 20000): Promise<AssistantReply> {
   await assertSession()
+  // 等会话的时候就取消了（关了弹层）：后面才挂监听，收不到那一下
+  if (signal?.aborted) throw new AssistantError('network', '已取消')
   const ctl = new AbortController()
   const onAbort = () => ctl.abort()
   signal?.addEventListener('abort', onAbort)

@@ -1,9 +1,11 @@
 // 助手查账、分析用的数：全部在手机上用当前模式那本账算（首页的 otxs），AI 只拿结果说话。纯函数。
 // 口径和统计页一样：只算收支（转账、校准不算），抵消过 netFlow（退款从那一类支出里扣）。
 import { catMapOf, catPathOf, findCat } from './book'
+import { originOf } from './bridge'
 import { normNote } from './oneoff'
 import { isFlow, netFlow, offsetLinkOf } from '../compute'
-import { addDays, daysBetween } from '../date'
+import { addDays, daysBetween, monthOf, monthRange, shiftMonth } from '../date'
+import { rangeDays } from '../range'
 import type { Category, CatKind, Transaction } from '../../types'
 
 export interface Query {
@@ -38,8 +40,7 @@ export interface Facts {
   prev: { from: string; to: string; total: number }
 }
 
-/** 按还款日拆开的几片指回原来那条，没拆的就是它自己 */
-export const originOf = (t: Transaction): string => t.split?.id ?? t.id
+export { originOf }
 
 /**
  * 「指定了抵哪一笔」的退款跟着那一笔走：按关键词、金额、账户挑的时候看的是原来那笔。
@@ -86,6 +87,12 @@ export function queryOf(q: { kind: CatKind; parent: string; child: string; keywo
 /** 上一段同样长的时间：同一个月里的一段比上个月同样的几号；其余往前挪同样天数 */
 export function prevRange(from: string, to: string): { from: string; to: string } {
   if (from.slice(0, 7) === to.slice(0, 7)) {
+    // 整月比整月：各到各的月底（11 月比的是 10/1–10/31，不是 10/1–10/30）
+    const full = monthRange(monthOf(from))
+    if (from === full.start && to === full.end) {
+      const p = monthRange(shiftMonth(monthOf(from), -1))
+      return { from: p.start, to: p.end }
+    }
     const back = (d: string) => {
       const [y, m, day] = d.split('-').map(Number)
       const last = new Date(Date.UTC(y, m - 1, 0)).getUTCDate()
@@ -121,7 +128,9 @@ export function factsOf(txs: readonly Transaction[], cats: readonly Category[], 
   const cur = flows.filter(hit)
   const total = cur.reduce((s, t) => s + t.amount, 0)
   const end = q.to < todayYmd ? q.to : todayYmd
-  const days = Math.max(1, daysBetween(q.from, end) + 1)
+  // 没开始记账的日子不摊薄日均：和助手正文、统计页同一个算法
+  const first = flows.reduce((m, t) => (isFlow(t) && t.date < m ? t.date : m), todayYmd)
+  const days = rangeDays(q.from, end, first)
   const parts = new Map<string, Part>()
   const ids = new Map<string, Set<string>>()
   const all = new Set<string>()

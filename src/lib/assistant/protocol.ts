@@ -1,5 +1,6 @@
 // 和 AI 之间的「协议」：AI 回的 JSON 一律当成不可信的输入，在这里逐个字段校验，只留白名单里的动作。纯函数。
 // AI 每次回一个 JSON：要么 look（要查什么，App 查好再发给它，可以来回几轮），要么 reply + actions（回答、出卡片）。
+// reply 里只有字和代号（{a3}），数字由 App 填（fill.ts）。
 // 2026-12-16 起（用户：「让 AI 有较大权限读取数据，不要限制它的思维」）；之前是固定两步，第二步看不到用户问了什么。
 
 export interface DraftInput {
@@ -46,8 +47,6 @@ export type Action =
 export interface Intent {
   reply: string
   actions: Action[]
-  /** 回答里提到的几笔的代号（查明细时给它的 r1、r2…），最多 3 个 */
-  refs: string[]
   /** 还要查的；非空 = 这一轮先不回答 */
   looks: Look[]
 }
@@ -137,8 +136,11 @@ function lookInput(o: Record<string, unknown>, todayYmd: string): Look | null {
       return { do: 'credit', account: str(o.account) }
     case 'prepaid':
       return { do: 'prepaid' }
+    case 'forecast':
+      return { do: 'forecast' }
     case 'power':
     case 'oneoff':
+    case 'compare':
       return range ? { do: o.do, from: range.from, to: range.to } : null
     case 'sum':
     case 'list': {
@@ -190,7 +192,6 @@ export function parseIntent(text: string, todayYmd: string): Intent | null {
     const l = x && typeof x === 'object' ? lookInput(x as Record<string, unknown>, todayYmd) : null
     return l ? [l] : []
   })
-  const refs = Array.isArray(o.refs) ? o.refs.map((x) => str(x, 5)).filter((x) => /^r\d{1,3}$/.test(x)).slice(0, 3) : []
   if (!reply && !actions.length && !looks.length) return null
-  return { reply, actions, refs, looks }
+  return { reply, actions, looks }
 }

@@ -7,9 +7,12 @@ import { create } from 'zustand'
 import type { Draft } from './drafts'
 import type { MeterDraft } from './meterDraft'
 import type { Query } from './facts'
+import type { Part } from './fill'
+import { Registry } from './registry'
 import type { Turn } from './run'
 import { useStore } from '../store'
 import type { Mode } from '../facade'
+import type { Transaction } from '../../types'
 
 export const IDLE_CLEAR_MS = 30 * 60 * 1000
 /** 发给 AI 的历史最多几条（一问一答算两条） */
@@ -19,7 +22,6 @@ export type Block =
   | { kind: 'cards'; keys: string[] }
   | { kind: 'query'; q: Query; chart: boolean }
   | { kind: 'oneoff'; from: string; to: string }
-  | { kind: 'refs'; txIds: string[] }
   | { kind: 'ask'; options: string[] }
   /** 没网、网慢、连不上：给「去记一笔」 */
   | { kind: 'fallback' }
@@ -33,8 +35,8 @@ export interface Bubble {
   waiting?: boolean
   /** 等的时候写「正在查：…」 */
   doing?: string
-  /** 核对不上的那几个数 */
-  doubts?: string[]
+  /** 填好的话：数是可以点的（看由哪几笔组成）。有它就按它画，text 是同一句的纯文字 */
+  parts?: Part[]
 }
 
 interface SessionState {
@@ -48,13 +50,15 @@ interface SessionState {
   /** 用电卡片（2026-11-28 读数，2026-12-11 起按天），和记账卡片分开放，代号共用一个计数（d1、m2、d3…） */
   meters: MeterDraft[]
   turns: Turn[]
-  /** 发给 AI 的代号：refs[0] 就是 r1。真实 id 不出手机 */
-  refs: string[]
+  /** App 查到的每个数（代号 a1、a2…）。真实 id 不出手机 */
+  facts: Registry
+  /** 这段对话里问话时看得见的记录 */
+  seen: Set<string>
   nextId: number
   nextDraft: number
 }
 
-const fresh = (mode: Mode, gen: number): SessionState => ({ mode, gen, lastActive: Date.now(), bubbles: [], drafts: [], meters: [], turns: [], refs: [], nextId: 1, nextDraft: 1 })
+const fresh = (mode: Mode, gen: number): SessionState => ({ mode, gen, lastActive: Date.now(), bubbles: [], drafts: [], meters: [], turns: [], facts: new Registry(), seen: new Set(), nextId: 1, nextDraft: 1 })
 
 export const useAssistant = create<SessionState>(() => fresh('outer', 0))
 
@@ -110,21 +114,25 @@ export function getMeter(key: string): MeterDraft | undefined {
   return useAssistant.getState().meters.find((m) => m.key === key)
 }
 
-export function refOf(id: string): string {
-  const { refs } = useAssistant.getState()
-  const i = refs.indexOf(id)
-  if (i >= 0) return `r${i + 1}`
-  useAssistant.setState({ refs: [...refs, id] })
-  return `r${refs.length + 1}`
-}
-
-export const idOfRef = (ref: string): string | undefined => useAssistant.getState().refs[Number(ref.slice(1)) - 1]
-
 export function pushTurns(...t: Turn[]): void {
   useAssistant.setState((s) => ({ turns: [...s.turns, ...t].slice(-MAX_TURNS) }))
 }
 
+/** 记下问这一句时看得见的全部记录：余额、上期、算出来的数都牵着整本账，不能只看查到的那几笔 */
+export function remember(pool: readonly Pick<Transaction, 'id'>[]): void {
+  const { seen } = useAssistant.getState()
+  for (const t of pool) seen.add(t.id)
+}
+
 // 切换里外、退出登录：不管弹层开没开，整段清掉（在途请求回来对不上 gen，自然作废）
 useStore.subscribe((s, prev) => {
-  if (s.mode !== prev.mode || (s.auth !== 'in' && prev.auth === 'in')) resetSession(s.mode)
+  if (s.mode !== prev.mode || (s.auth !== 'in' && prev.auth === 'in')) return resetSession(s.mode)
+  // 外页面开着对话时，别的设备把聊到过的一笔设成了「外面隐藏」：旧气泡里还有它的名字和数，整段清掉
+  if (s.mode === 'outer' && s.transactions !== prev.transactions) {
+    const { bubbles, seen } = useAssistant.getState()
+    if (!bubbles.length) return
+    const before = new Set(prev.transactions.flatMap((t) => (t.hidden === true ? [] : [t.id])))
+    // 中间可能先整个消失、再以藏起来的样子同步回来：所以还要对整段对话见过的
+    if (s.transactions.some((t) => t.hidden === true && (before.has(t.id) || seen.has(t.id)))) resetSession(s.mode)
+  }
 })

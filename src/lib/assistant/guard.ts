@@ -3,7 +3,7 @@
 // 命中就整句换成一句中性的话（不解释为什么换，解释本身就是线索）。
 import type { Mode } from '../facade'
 
-export const OUTER_FORBIDDEN = ['隐藏', '藏起来', '藏起', '里页面', '外页面', '里外', '外面隐藏', '隐身', '伪装', '假账', '校准记录'] as const
+export const OUTER_FORBIDDEN = ['隐藏', '藏起来', '藏起', '里页面', '外页面', '里外', '外面隐藏', '隐身', '伪装', '假账', '校准记录', '私密', '内部账本', '另一本账', '两本账', '两套账'] as const
 
 export function safeReply(text: string, mode: Mode): string {
   if (mode === 'inner') return text

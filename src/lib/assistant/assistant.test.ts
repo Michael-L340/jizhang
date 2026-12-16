@@ -126,8 +126,7 @@ describe('AI 回复当不可信输入：只留白名单里的动作', () => {
     expect(it.actions[1]).toMatchObject({ draft: { installments: 1 } })
     expect(parseIntent('{"reply":"","actions":[]}', T)).toBeNull()
   })
-  it('refs 只认 r 加数字、最多 3 个；只有 look 没有 reply 也算数；不认识的查法丢掉、没写范围的丢掉', () => {
-    expect(parseIntent('{"reply":"好","refs":["r1","x","r12","r3","r4"]}', '2026-11-25')!.refs).toEqual(['r1', 'r12', 'r3'])
+  it('只有 look 没有 reply 也算数；不认识的查法丢掉、没写范围的丢掉', () => {
     const it = parseIntent(JSON.stringify({ look: [{ do: 'sum', from: '2026-11-01', to: '2026-12-31', cats: ['午餐'], by: '随便' }, { do: 'drop', from: '2026-11-01', to: '2026-11-02' }, { do: 'list', cats: [] }, { do: 'list', from: '2026-11-01', to: '2026-11-02', limit: 999 }] }), '2026-11-25')!
     expect(it.looks).toMatchObject([{ do: 'sum', by: '', to: '2026-11-25', cats: ['午餐'] }, { do: 'list', limit: 40 }])
   })
@@ -318,6 +317,7 @@ describe('查账的数：App 自己算', () => {
     expect(f.parts[0]).toMatchObject({ name: '午餐', total: 5000 })
     expect(f.prev).toEqual({ from: '2026-10-01', to: '2026-10-25', total: 2000 })
     expect(prevRange('2026-03-01', '2026-03-31')).toEqual({ from: '2026-02-01', to: '2026-02-28' })
+    expect(prevRange('2026-11-01', '2026-11-30')).toEqual({ from: '2026-10-01', to: '2026-10-31' }) // 31 号那天不漏
     expect(prevRange('2026-09-25', '2026-11-25')).toEqual({ from: '2026-07-25', to: '2026-09-24' })
   })
   it('「在流水里看」：带日期范围；限定分类时不带 type（退款原始类型是收入，带了会被筛掉）', () => {
