@@ -1,8 +1,8 @@
 // 助手查账、分析用的数：全部在手机上用当前模式那本账算（首页的 otxs），AI 只拿结果说话。纯函数。
 // 口径和统计页一样：只算收支（转账、校准不算），抵消过 netFlow（退款从那一类支出里扣）。
-import { catMapOf, catPathOf } from './book'
-import { normNote, oneoffSpends } from './oneoff'
-import { isFlow, netFlow } from '../compute'
+import { catMapOf, catPathOf, findCat } from './book'
+import { normNote } from './oneoff'
+import { isFlow, netFlow, offsetLinkOf } from '../compute'
 import { addDays, daysBetween } from '../date'
 import type { Category, CatKind, Transaction } from '../../types'
 
@@ -26,22 +26,62 @@ export interface Facts {
   q: Query
   /** 合计（分，净额：退款已扣） */
   total: number
+  /** 几笔：只数真的花（收）的，退款不算一笔；按还款日拆开的几片算一笔 */
   count: number
+  /** 其中抵掉的（退款、垫付还回来）有几条 */
+  refunds: number
   /** 天数（含两头；到今天为止） */
   days: number
   dailyAvg: number
   /** 没限定一级时按一级拆；限定了一级就按它的二级拆（「不细分」= 直接记在一级上的） */
   parts: (Part & { sharePct: number })[]
-  top2SharePct: number
-  top3SharePct: number
-  /** 金额最大的几笔（原始记录，正向的） */
-  top: Transaction[]
   prev: { from: string; to: string; total: number }
-  /** 只在看支出、没限定一级时给 */
-  oneoff: { total: number; count: number; items: Transaction[] } | null
+}
+
+/** 按还款日拆开的几片指回原来那条，没拆的就是它自己 */
+export const originOf = (t: Transaction): string => t.split?.id ?? t.id
+
+/**
+ * 「指定了抵哪一笔」的退款跟着那一笔走：按关键词、金额、账户挑的时候看的是原来那笔。
+ * 不然搜「聚餐」只搜到 460 那笔，退回来的 380 备注写的是别的字，合计就成了 460 而不是 80。
+ */
+export function followOrigin(book: readonly Transaction[]): (t: Transaction) => Transaction {
+  const want = new Set(book.flatMap((t) => offsetLinkOf(t) ?? []))
+  if (!want.size) return (t) => t
+  const at = new Map<string, Transaction>()
+  for (const t of book) if (want.has(originOf(t)) && t.is_offset !== true) at.set(originOf(t), t)
+  return (t) => {
+    const id = t.amount < 0 ? offsetLinkOf(t) : null
+    const o = id ? at.get(id) : undefined
+    return o && o.type === t.type ? o : t
+  }
+}
+
+/** 每一笔被指定抵掉了多少（分）：原来那笔的 id → 退款合计。book 用统计口径那本（otxs），没指定抵哪一笔的不在里面 */
+export function refundsByOrigin(book: readonly Transaction[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const raw of book) {
+    const t = netFlow(raw)
+    const to = t.amount < 0 ? offsetLinkOf(t) : null
+    if (to) out.set(to, (out.get(to) ?? 0) - t.amount)
+  }
+  return out
 }
 
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0)
+
+/**
+ * AI 给的分类名 → 查询条件。对不上的名字**当关键词搜**，绝不当「没限定」：以前「奶茶」不在分类表里，
+ * 就悄悄变成查全部支出，卡片上的合计、占比全是错的，也不提示。
+ */
+export function queryOf(q: { kind: CatKind; parent: string; child: string; keyword: string; from: string; to: string }, cats: readonly Category[]): Query {
+  const base = { kind: q.kind, from: q.from, to: q.to, parentId: null, childId: null, keyword: q.keyword || null }
+  if (!q.parent && !q.child) return base
+  const c = findCat(cats, q.kind, q.parent, q.child)
+  if (!c.ok) return { ...base, keyword: q.child || q.parent }
+  if (q.child && !c.child) return { ...base, parentId: c.parent.id, keyword: q.child }
+  return { ...base, parentId: c.parent.id, childId: c.child?.id ?? null }
+}
 
 /** 上一段同样长的时间：同一个月里的一段比上个月同样的几号；其余往前挪同样天数 */
 export function prevRange(from: string, to: string): { from: string; to: string } {
@@ -59,15 +99,16 @@ export function prevRange(from: string, to: string): { from: string; to: string 
 }
 
 /** 这一笔（统计口径）在不在查询里 */
-function matcher(q: Query, byId: ReadonlyMap<string, Category>) {
-  const kw = q.keyword ? normNote(q.keyword) : ''
+function matcher(q: Query, byId: ReadonlyMap<string, Category>, origin: (t: Transaction) => Transaction) {
+  const kw = q.keyword ? normNote(q.keyword).toLowerCase() : ''
   return (t: Transaction): boolean => {
     if (!isFlow(t) || t.type !== q.kind || t.date < q.from || t.date > q.to) return false
     if (!q.parentId && !q.childId && !kw) return true
-    const p = catPathOf(t, byId)
+    const at = origin(t)
+    const p = catPathOf(at, byId)
     if (q.parentId && p?.parent.id !== q.parentId) return false
     if (q.childId && p?.child?.id !== q.childId) return false
-    if (kw && !(normNote(t.note).includes(kw) || (p?.child?.name ?? '').includes(kw) || (p?.parent.name ?? '').includes(kw))) return false
+    if (kw && ![normNote(at.note), p?.child?.name ?? '', p?.parent.name ?? ''].some((s) => s.toLowerCase().includes(kw))) return false
     return true
   }
 }
@@ -75,45 +116,43 @@ function matcher(q: Query, byId: ReadonlyMap<string, Category>) {
 export function factsOf(txs: readonly Transaction[], cats: readonly Category[], q: Query, todayYmd: string): Facts {
   const byId = catMapOf(cats)
   const flows = txs.map(netFlow)
-  const hit = matcher(q, byId)
+  const origin = followOrigin(flows)
+  const hit = matcher(q, byId, origin)
   const cur = flows.filter(hit)
   const total = cur.reduce((s, t) => s + t.amount, 0)
   const end = q.to < todayYmd ? q.to : todayYmd
   const days = Math.max(1, daysBetween(q.from, end) + 1)
   const parts = new Map<string, Part>()
+  const ids = new Map<string, Set<string>>()
+  const all = new Set<string>()
+  let refunds = 0
   for (const t of cur) {
     const p = catPathOf(t, byId)
     const key = q.parentId ? p?.child?.id ?? 'none' : p?.parent.id ?? 'none'
     const name = q.parentId ? p?.child?.name ?? '不细分' : p?.parent.name ?? '未分类'
     const x = parts.get(key) ?? { id: key, name, total: 0, count: 0 }
     x.total += t.amount
-    x.count++
+    if (t.amount > 0) {
+      const seen = ids.get(key) ?? new Set<string>()
+      seen.add(originOf(t))
+      ids.set(key, seen)
+      x.count = seen.size
+      all.add(originOf(t))
+    } else if (t.amount < 0) refunds++
     parts.set(key, x)
   }
   const sorted = [...parts.values()].filter((p) => p.total > 0).sort((a, b) => b.total - a.total)
-  const top2 = sorted.slice(0, 2).reduce((s, p) => s + p.total, 0)
-  const top3 = sorted.slice(0, 3).reduce((s, p) => s + p.total, 0)
-  // 「最大的几笔」用原始记录（退款那笔换过之后是负的，不列）
-  const top = txs.filter((t) => t.amount > 0 && hit(netFlow(t)) && netFlow(t).amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 8)
   const pr = prevRange(q.from, q.to)
-  const prevTotal = flows.filter(matcher({ ...q, ...pr }, byId)).reduce((s, t) => s + t.amount, 0)
-  let oneoff: Facts['oneoff'] = null
-  if (q.kind === 'expense' && !q.parentId && !q.childId && !q.keyword) {
-    const items = oneoffSpends(txs, cats, q.from, q.to)
-    oneoff = { total: items.reduce((s, t) => s + t.amount, 0), count: items.length, items }
-  }
+  const prevTotal = flows.filter(matcher({ ...q, ...pr }, byId, origin)).reduce((s, t) => s + t.amount, 0)
   return {
     q,
     total,
-    count: cur.length,
+    count: all.size,
+    refunds,
     days,
     dailyAvg: Math.round(total / days),
     parts: sorted.map((p) => ({ ...p, sharePct: pct(p.total, total) })),
-    top2SharePct: pct(top2, total),
-    top3SharePct: pct(top3, total),
-    top,
     prev: { ...pr, total: prevTotal },
-    oneoff,
   }
 }
 
@@ -122,7 +161,7 @@ export function dailySeries(txs: readonly Transaction[], cats: readonly Category
   const end = q.to < todayYmd ? q.to : todayYmd
   const n = daysBetween(q.from, end) + 1
   if (n < 2 || n > 62) return null
-  const hit = matcher(q, catMapOf(cats))
+  const hit = matcher(q, catMapOf(cats), followOrigin(txs.map(netFlow)))
   const sums = new Map<string, number>()
   for (const raw of txs) {
     const t = netFlow(raw)
@@ -147,5 +186,6 @@ export function ledgerLinkOf(q: Query): string {
     p.set('type', q.kind)
     p.set('cat', 'all')
   }
+  if (q.keyword) p.set('q', q.keyword)
   return `/ledger?${p.toString()}`
 }

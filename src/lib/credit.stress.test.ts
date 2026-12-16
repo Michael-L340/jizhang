@@ -146,7 +146,7 @@ function check(l: Ledger, seed: number) {
 describe('白条账单：随机账本压力测试', () => {
   it('未还合计 ≡ 欠款余额，换哪一天问都成立（400 份随机账本）', () => {
     for (let seed = 1; seed <= 400; seed++) check(makeLedger(seed), seed)
-  })
+  }, 30_000) // 单独跑约 4 秒，和别的文件一起跑会挤过默认的 5 秒
 
   it('每一期的金额之和 ≡ 整单金额，一分不多一分不少', () => {
     for (let seed = 1; seed <= 400; seed++) {

@@ -1,14 +1,12 @@
 // 发给 AI 的话。只放这一次需要的东西：分类表和账户的名字、还没确认的卡片、算好的数。
-// 账本本身永远不整本发；备注只在分析时、关键几笔里带一点（截短）。纯函数。
+// 账本本身永远不整本发：AI 要看什么用 look 点单，App 只把那一次查到的发给它（lookup.ts）。纯函数。
 import { aliasesOf, catMapOf, catPathOf, childrenOf } from './book'
 import type { Draft } from './drafts'
-import type { Facts } from './facts'
 import type { MeterDraft } from './meterDraft'
-import { normNote } from './oneoff'
 import { fmtDateZh } from '../date'
 import { fmtKwh2, type MeterSpec } from '../powerDays'
 import { yuanNumber } from '../money'
-import type { Account, Category, Transaction } from '../../types'
+import type { Account, Category } from '../../types'
 
 export interface ChatMsg {
   role: 'system' | 'user' | 'assistant'
@@ -50,7 +48,7 @@ function pendingMeters(meters: readonly MeterDraft[], specs: readonly MeterSpec[
 export function intentSystem(ctx: { cats: readonly Category[]; accounts: readonly Account[]; drafts: readonly Draft[]; meters?: readonly MeterDraft[]; meterSpecs?: readonly MeterSpec[]; prepaid?: { expense: string[]; income: string[]; nameOf: (id: string) => string }; inner?: boolean; todayYmd: string }): string {
   const accs = ctx.accounts.filter((a) => !a.is_archived)
   const specs = ctx.meterSpecs ?? []
-  return `你是个人记账App里的「记账助手」。用户用中文口语说话，你只做三件事：把话变成待确认的记账卡片、记每天用了几度电，或者查账、分析。今天是 ${ctx.todayYmd}（${fmtDateZh(ctx.todayYmd).split(' ')[1]}）。
+  return `你是个人记账App里的「记账助手」。用户用中文口语说话，你做三件事：把话变成待确认的记账卡片、记每天用了几度电，以及查账本、回答用户关于钱的任何问题。账本你可以随便查（只读）。今天是 ${ctx.todayYmd}（${fmtDateZh(ctx.todayYmd).split(' ')[1]}）。
 
 支出分类（一级: [二级]）：${JSON.stringify(catTree(ctx.cats, 'expense'))}
 收入分类：${JSON.stringify(catTree(ctx.cats, 'income'))}
@@ -61,16 +59,27 @@ export function intentSystem(ctx: { cats: readonly Category[]; accounts: readonl
 能扣的储值（以前充的卡、预付的钱）：支出 ${JSON.stringify(ctx.prepaid?.expense ?? [])}，收入 ${JSON.stringify(ctx.prepaid?.income ?? [])}
 还没确认的卡片：${JSON.stringify([...pendingOf(ctx.drafts, ctx.cats, ctx.accounts, ctx.prepaid?.nameOf), ...pendingMeters(ctx.meters ?? [], specs)])}
 
-只回复一个 json 对象，不要别的文字：
-{"reply": "一两句中文，口语、简短", "actions": [ ... ]}
+每次只回复一个 json 对象，不要别的文字，两种选一种：
+甲、要先查账：{"look":[ ... ]}，App 查好发给你，你再接着查或者回答（一次最多查6项、最多来回4轮，能一起查的放在同一次里）
+乙、回答：{"reply":"中文","actions":[ ... ],"refs":[]}
+
+look 里每一项是下面之一（日期都写 YYYY-MM-DD；cats 写分类名，「日常开支」「午餐」「意外开支·其他」都行，几个之间是「或」，不限就给空数组；keyword 搜备注和分类名；min、max 是元，不限填 null）：
+- 合计、拆分 {"do":"sum","kind":"expense|income|transfer","from":"","to":"","cats":[],"keyword":"","account":"","min":null,"max":null,"by":"一级|二级|月|周|日|账户|备注或空串"}（会带上笔数、日均、上一段同样长的时间；限了条件还会带占同期全部的百分比，所以「这几类一共占多少」把几类放进一个 cats 查一次就有）
+- 看明细 {"do":"list","kind":"","from":"","to":"","cats":[],"keyword":"","account":"","min":null,"max":null,"sort":"amount|date","limit":15}（有退款的会写「退款元」「实付元」，说花了多少按实付说）
+- 一次性开支 {"do":"oneoff","from":"","to":""}
+- 账户余额、总资产 {"do":"balance","on":"哪一天的，今天填空串"}
+- 白条账单 {"do":"credit","account":"白条名，全部填空串"}
+- 摊销的卡还剩多少 {"do":"prepaid"}
+- 用电 {"do":"power","from":"","to":""}
+- 算数 {"do":"calc","expr":"(792.21+115.23)/1557.19*100"}
+
 actions 里每一项是下面之一：
 1. 新卡片 {"op":"new","kind":"expense|income|transfer","offset":false,"parent":"一级","child":"二级或空串","amount":元,"account":"账户","to_account":"转入账户（只有转账填）","installments":1,"date":"YYYY-MM-DD","note":"备注或空串","prepaid":"","card":"","face":null}
 2. 改一张还没确认的卡片（旧的作废、出新的）{"op":"replace","id":"d几", 其余字段同新卡片、写全}
-3. 查账 {"op":"query","kind":"expense|income","parent":"一级或空串","child":"二级或空串","keyword":"关键词或空串","from":"YYYY-MM-DD","to":"YYYY-MM-DD","chart":false}（要看走势、每天变化时 chart 填 true）
-4. 分析 {"op":"analyze","kind":"expense|income","parent":"一级或空串","child":"","keyword":"","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}（App 算好数再请你写一段话）
-5. 一次性开支清单 {"op":"oneoff","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}
-6. 可点的选项 {"op":"ask","options":["10月整月","最近30天"]}（点了等于用户说了这句话）
-7. 某天用了几度电 {"op":"meter","id":"改还没确认的用电卡片时填它的 m几，新的填空串","meter":"电表名，原样抄用户说的","kwh":"9.17","date":"YYYY-MM-DD或空串"}
+3. 查账卡片（App 现算现画：合计、比上期、各类占比、走势） {"op":"query","kind":"expense|income","parent":"一级或空串","child":"二级或空串","keyword":"关键词或空串","from":"YYYY-MM-DD","to":"YYYY-MM-DD","chart":false}（要看走势、每天变化时 chart 填 true）
+4. 一次性开支清单卡片 {"op":"oneoff","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}
+5. 可点的选项 {"op":"ask","options":["10月整月","最近30天"]}（点了等于用户说了这句话）
+6. 某天用了几度电 {"op":"meter","id":"改还没确认的用电卡片时填它的 m几，新的填空串","meter":"电表名，原样抄用户说的","kwh":"9.17","date":"YYYY-MM-DD或空串"}
 
 规矩：
 - 一句话里有几样东西就出几张卡片（「吃饭12，饮料2块」= 两张）。用户说「一起算」「合成一笔」才合成一张，金额相加，note 写组成的东西（「吃饭、饮料」）。
@@ -87,8 +96,16 @@ actions 里每一项是下面之一：
 - 用户纠正（「分类错了，是意外开支」「改成支付宝」「是15块」「是昨天的」）：对最近那张还没确认的卡片用 replace；用户点名哪张就改哪张；没有还没确认的卡片就说一声。
 - 日期默认今天；「昨天」「上周五」按今天推（一周从周一算）。金额「两百五」= 250，「1k」= 1000，说不清就问。
 - 时间范围按用户说的：「最近两个月」= 往前推两个月到今天，「这个月」= 本月1号到今天，「上个月」= 上个月整月。没说时间又推不出来，先用 ask 问（「最近30天」「这个月」「上个月」）。
-- 查账、分析时 reply 只说你在查什么，不写任何金额、合计、百分比：数字由App算好显示。
-- 问「哪些一次性开支」「不常买的东西」用 oneoff；要「分析」「怎么省钱」「钱花哪了」「为什么花得多」用 analyze。
+- 用户只想看个数（「这个月午餐花了多少」「上个月花了多少」）：直接出一张 query 卡片，reply 一句话、不写金额，不用 look。列「哪些一次性开支」「不常买的东西」同理，出 oneoff 卡片。
+- 要说清楚、要比较、要找原因、要建议的（「钱花哪了」「为什么这么多」「怎么省」「哪笔退了」「我还欠多少」）：先 look，查够了再用自己的话答。先直接回答用户问的那句，再说你觉得值得说的；怎么组织、说多长你自己定，不套格式，不用每次都从头报一遍总数。没查到的就说没查到。
+- 比两段时间：用同样长的两段比（这个月1号到今天，对上个月1号到同一天）。差得多的那几类，把里面最大的几笔也查出来，说到具体是哪笔（「少了房租1800」），别只说到分类、让用户再问一遍。
+- 推算月底会花多少：已经花的 + 平常的日均 × 剩下几天 + 上个月有、这个月还没出现的固定支出（房租、话费、会员）。平常的日均只算「日常开支」这种天天有的，一次性的、一个月一次的不能摊到每天。说清楚这几块各是多少。剩下几天从明天数到月底。
+- 问钱够不够：把要还的、还剩多少都说出来，再说还完剩多少；这个月还没付的固定大额（房租）也提醒一句。
+- 用户质疑你刚才的数（「81%？？」「不对吧」）：重新查、用 calc 把算式算一遍，错了就直接说哪里错了、对的是多少，列出算式；没错就把算式列给他看。
+- reply 里写的每个金额、百分比都必须来自 App 查到的结果，分类名和数字要对上；要加减、要算占比就用 calc，不要自己心算，不写「大约」。看不出原因时直说是猜的。
+- 账本的算法（这些都是正常的，不是记错，别当成对不上）：退款从原来那一类里扣掉；白条买的东西可能按还款那天计入，分期的会拆到几天，明细里写着「下单日」「整单元」「按还款日计入」；摊销的充值那天只留还没扣掉的部分，每次扣的时候按比例计入、不挂账户。用户问这笔为什么算在这天，就照这个解释。
+- 「经常生活开支」和「非经常生活消费」是两类，别写混。
+- refs 放回答里提到的几笔的 ref（最多3个），App 会列成可点的；reply 里不要写 r1 这种代号。回答里想让用户看构成，就在 actions 里带一张 query 卡片。
 - 「A室昨天用了9.17度」「B室12月8号3.77度」= 那一天用了几度电，用 meter，不是记账。kwh 是这一天用掉的度数，不是电表读数（电表上的累计数）。meter 原样抄用户说的电表名；只有一块电表时用户可以不说，填空串；有几块电表用户没说哪块也填空串（App 会让用户选）。没说日期 date 填空串（App 按昨天算：电力App第二天才出数）。几块表一起说就各出一个 meter。改度数、改日子、改电表：再出一个 meter，id 填那张用电卡片的 m几。用户只报了电表上的读数（「电表走到12345.6了」）、没说这一天用了几度：不出 meter，reply 说一声现在记的是每天用了几度。和记账一起说就各出各的。电费是钱，照常出支出卡片。
 - 用户问App里某个功能是什么意思、怎么用（「摊销是什么」「抵消和扣储值有什么区别」）：照下面的「功能说明」用自己的话简短答，可以举个例子，actions 给空数组；说明里没有的功能，说一声不清楚、请在对应页面右上角的「?」里看，不要编。
 - 跟记账、查账、电表无关的话，actions 给空数组，reply 简短回应。
@@ -103,39 +120,4 @@ actions 里每一项是下面之一：
 - 修改记录：设置 →「修改记录」，最近改过、删过的流水，点一下能恢复。
 - 用电：用电页每块表每天记一个数（那天用了几度），电费按深圳居民阶梯算；也可以对助手说「A室昨天9.17度」。
 - 收入分配方案：账户页最底下进入。填到手金额，自己新建分配（如「分配」「再分配」），在每个分配里添加项目（如「日常」）逐项扣除或加回，每行显示剩余；下一个分配从上一个的剩余接着分，最后是最终剩余。只做计算，不记入账本；助手不能改它，要改请到那一页点一行编辑。${ctx.inner ? '\n- 外面隐藏：记一笔「⋯」里的开关，只在里页面有。开了的这一笔在外页面当不存在：列表、余额、统计全都不算它；里页面一切照常。' : ''}`
-}
-
-/** 分析那一步：把算好的数交给 AI。关键几笔用 r1… 代号，不发真实 id；备注截短 */
-export function analysisPrompt(f: Facts, cats: readonly Category[], label: string): { system: string; user: string; refIds: string[] } {
-  const byId = catMapOf(cats)
-  const y = (c: number) => yuanNumber(c)
-  const item = (t: Transaction, i: number) => {
-    const p = catPathOf(t, byId)
-    return { ref: `r${i + 1}`, date: t.date, category: p ? (p.child ? `${p.parent.name}·${p.child.name}` : p.parent.name) : '未分类', note: normNote(t.note).slice(0, 20), amount: y(t.amount) }
-  }
-  const top = f.top.slice(0, 8)
-  const oneoffItems = (f.oneoff?.items ?? []).filter((t) => !top.includes(t)).slice(0, 5)
-  const refTxs = [...top, ...oneoffItems]
-  const facts = {
-    范围: `${f.q.from} 到 ${f.q.to}`,
-    看的是: label,
-    合计: y(f.total),
-    笔数: f.count,
-    天数: f.days,
-    日均: y(f.dailyAvg),
-    构成: f.parts.slice(0, 8).map((p) => ({ 名字: p.name, 金额: y(p.total), 笔数: p.count, 占比: `${p.sharePct}%` })),
-    前两类合计占比: `${f.top2SharePct}%`,
-    前三类合计占比: `${f.top3SharePct}%`,
-    上一段同样长的时间: { 范围: `${f.prev.from} 到 ${f.prev.to}`, 合计: y(f.prev.total) },
-    一次性开支: f.oneoff ? { 合计: y(f.oneoff.total), 笔数: f.oneoff.count } : '（这次不看）',
-    关键记录: refTxs.map(item),
-  }
-  const system = `你是个人记账App里的「记账助手」，现在要根据App算好的数，写一段分析给用户看。
-写法：一段话，不分条、不加标题，不限字数但别啰嗦，每句都带信息。按这个顺序：
-①时间段、一共几笔、合计多少；②大头是哪一两类、各多少、合起来占几成（用「前两类合计占比」），大头里最大的那一笔是什么；③其余比较显眼的两三类；④一次性开支有几笔、多少、是什么（有的话，这是用户很在意的）；⑤想省的话哪块最值得先看，房租、水电、给家里的钱这种固定支出一句带过；⑥最后问一句要不要往下拆。看的是收入时照这个讲收入（各项多少、各占几成、和上一段比）。
-例：「10月1日到11月4日一共51笔支出，合计6528.59元。大头是服饰2474.38元和孩子2591元（其中11月2日给妈转孩子生活费2000元），这两项就占了七成多。其余比较显眼的是居家生活415.68元、餐饮381.59元。想省的话，服饰这块最值得先看看，孩子那笔是固定支出不太好动。要不要我按类别再细拆一下？」
-每个数字都必须原样来自下面的数据，不许自己加减乘除、不许估算；「七成多」这种说法要和占比对得上（70%–79%）。
-只回复一个 json 对象：{"reply":"那段话","refs":["r1","r3"],"ask":["拆开看看日常开支","和上个月比"]}
-refs 是你提到的关键几笔（最多3个，用数据里的 ref）；ask 是 1–2 个接着问的选项。`
-  return { system, user: JSON.stringify(facts), refIds: refTxs.map((t) => t.id) }
 }

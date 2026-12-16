@@ -2,16 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { CatIcon } from './CatIcon'
-import { catMapOf, catPathOf, childrenOf, findCat, lastAccountByParent } from '../lib/assistant/book'
+import { catMapOf, catPathOf, childrenOf, lastAccountByParent } from '../lib/assistant/book'
 import { catSideOf, draftProblem, draftToTx, makeDraft, ppNameOf, ppOpenCards, ppSimOf, type Draft, type DraftCtx } from '../lib/assistant/drafts'
 import { prepaidCards } from '../lib/prepaid'
-import { dailySeries, factsOf, ledgerLinkOf, type Query } from '../lib/assistant/facts'
-import { safeReply } from '../lib/assistant/guard'
+import { dailySeries, factsOf, ledgerLinkOf, originOf, queryOf, refundsByOrigin, type Query } from '../lib/assistant/facts'
+import { safeOptions, safeReply } from '../lib/assistant/guard'
 import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, type MeterDraft } from '../lib/assistant/meterDraft'
 import { normNote, oneoffSpends } from '../lib/assistant/oneoff'
-import { analysisPrompt, intentSystem, type ChatMsg } from '../lib/assistant/prompt'
-import { parseAnalysis, parseIntent, type QueryInput } from '../lib/assistant/protocol'
-import { addBubble, ensureFresh, getDraft, getMeter, newDraftKey, newMeterKey, patchBubble, pushTurns, putDraft, putMeter, resetSession, touch, useAssistant, type Block } from '../lib/assistant/session'
+import { intentSystem } from '../lib/assistant/prompt'
+import type { QueryInput } from '../lib/assistant/protocol'
+import { runTurn } from '../lib/assistant/run'
+import { addBubble, ensureFresh, getDraft, getMeter, idOfRef, newDraftKey, newMeterKey, patchBubble, pushTurns, putDraft, putMeter, refOf, resetSession, touch, useAssistant, type Block } from '../lib/assistant/session'
 import { fmtDateRel, fmtDateZh, nowIso, today } from '../lib/date'
 import { outerBook, outerList } from '../lib/facade'
 import { guessIcon } from '../lib/icons'
@@ -24,14 +25,23 @@ import { useKeyboardViewport, useRepayOpts } from '../lib/hooks'
 import { AssistantError, useActiveAccounts, useStore } from '../lib/store'
 import type { Account, Category, MeterDay, Transaction } from '../types'
 
-const STARTERS = ['中午吃饭25，饮料3块', '这个月钱都花哪了', '最近两个月有哪些一次性开支']
+// 只放平时真会问、问完能做决定的（用户 2026-12-16：记账的例子没用；「不仅要答得好，还要的确是实用的问题」）。
+// 别的页面一眼就能看到的（最大的几笔）、太泛的（哪里能省）不放
+const STARTERS = ['这个月钱都花哪了', '和上个月比，差在哪', '照这样花，月底一共多少', '白条要还多少，钱够不够', '最近两个月有哪些一次性开支']
 
 /**
- * 记账助手（2026-11-25）：首页标题右边「助手」点开。两步走：AI 先说要干什么（出卡片 / 查什么 / 要不要分析），
- * App 在手机上执行；分析时再把算好的数交给 AI 写那段话。规矩见 lib/assistant/*。
+ * 记账助手（2026-11-25）：首页标题右边「助手」点开。AI 要看什么账就点单，App 在手机上查好发给它，可以来回几轮
+ * （2026-12-16，lib/assistant/run.ts）；记账照旧出卡片、用户点了才存。规矩见 lib/assistant/*。
  * 只吃当前模式那本账（otxs）；外页面下 AI 的话再过一道 safeReply。切换里外时弹层自己关、对话清空。
  */
 export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // 没发出去的字留在外面这层：关掉再开还在
+  const [text, setText] = useState('')
+  // 关着的时候什么都不算：以前每一页都放着一个关着的弹层，每次账本一变就在后台把整本账算好几遍
+  return open ? <OpenSheet onClose={onClose} text={text} setText={setText} /> : null
+}
+
+function OpenSheet({ onClose, text, setText }: { onClose: () => void; text: string; setText: (s: string) => void }) {
   const nav = useNavigate()
   const txs = useStore((s) => s.transactions)
   const cats = useStore((s) => s.categories)
@@ -49,7 +59,6 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
   const prefs = useStore((s) => s.prefs)
   const meterSpecs = useMemo(() => metersOf(prefs), [prefs])
   const avgDays = numPref(prefs, 'power.avgDays')
-  const [text, setText] = useState('')
   // 语音输入：识别出的字边说边填进输入框（原来有字就接在后面），不自动发送
   const textRef = useRef(text)
   textRef.current = text
@@ -73,7 +82,7 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
   const ctlRef = useRef<AbortController | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // 键盘弹起时整个弹层摆进键盘上面看得见的那块，输入框贴着键盘；最新的消息跟着露出来
-  const kb = useKeyboardViewport(open)
+  const kb = useKeyboardViewport(true)
   useEffect(() => {
     if (kb) requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }))
   }, [kb])
@@ -81,8 +90,8 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
 
   // 打开时：模式变了或闲了 30 分钟就先清空
   useEffect(() => {
-    if (open) ensureFresh(mode)
-  }, [open, mode])
+    ensureFresh(mode)
+  }, [mode])
   // 里外一切换，开着的弹层自己收场（CLAUDE.md「里外页面」第一条）
   const modeRef = useRef(mode)
   useEffect(() => {
@@ -96,24 +105,22 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
   // 还在听的语音也作废
   const cancelVoice = useRef(voice.cancel)
   cancelVoice.current = voice.cancel
-  useEffect(() => {
-    if (!open) {
+  useEffect(
+    () => () => {
       ctlRef.current?.abort()
       cancelVoice.current()
-    }
-  }, [open])
+    },
+    [],
+  )
   useEffect(() => {
-    if (open) requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }))
-  }, [open, bubbles])
+    requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }))
+  }, [bubbles])
 
   // 扣储值用原始流水（和记一笔页的 vtxs 一样）：otxs 已经把储值那行换成了留下的数
   const pool = useMemo(() => outerList(txs, accounts, mode), [txs, accounts, mode])
   const ctx: DraftCtx = useMemo(() => ({ cats, accounts: allAccounts, lastAcc: lastAccountByParent(otxs, cats), todayYmd: td, pool }), [cats, allAccounts, otxs, td, pool])
 
-  const toQuery = (q: QueryInput): Query => {
-    const c = q.parent || q.child ? findCat(cats, q.kind, q.parent, q.child) : null
-    return { kind: q.kind, from: q.from, to: q.to, parentId: c && c.ok ? c.parent.id : null, childId: c && c.ok ? c.child?.id ?? null : null, keyword: q.keyword || null }
-  }
+  const toQuery = (q: QueryInput): Query => queryOf(q, cats)
 
   async function send(raw: string) {
     const msg = raw.trim()
@@ -140,19 +147,25 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
       const cards = prepaidCards(pool)
       const names = (side: 'expense' | 'income') => [...new Set(ppOpenCards(ctx, side).flatMap((c) => c.parts.map((p) => ppNameOf(p.r, cats))))]
       const prepaid = { expense: names('expense'), income: names('income'), nameOf: (id: string) => { const c = cards.get(id); return c ? ppNameOf(c.r, cats) : '' } }
-      const sys: ChatMsg = { role: 'system', content: intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, meterSpecs, prepaid, inner: mode === 'inner', todayYmd: td }) }
-      const user: ChatMsg = { role: 'user', content: msg }
-      const r = await useStore.getState().askAssistant('intent', [sys, ...useAssistant.getState().turns, user], ctl.signal)
+      const system = intentSystem({ cats, accounts: allAccounts, drafts: useAssistant.getState().drafts, meters: useAssistant.getState().meters, meterSpecs, prepaid, inner: mode === 'inner', todayYmd: td })
+      const { intent, turns, doubts } = await runTurn({
+        ask: (stage, msgs) => useStore.getState().askAssistant(stage, msgs, ctl.signal),
+        system,
+        turns: useAssistant.getState().turns,
+        msg,
+        look: { book: otxs, pool, cats, accounts: allAccounts, meterDays, meterSpecs, avgDays, todayYmd: td, refOf },
+        onLook: (label) => {
+          if (alive()) patchBubble(bid, { doing: safeReply(label, mode) === label ? `正在查：${label}` : '正在查账' })
+        },
+      })
       if (!alive()) return
-      const intent = parseIntent(r.content, td)
       if (!intent) {
         patchBubble(bid, { waiting: false, text: '未能理解，请换个说法。' })
         return
       }
-      pushTurns(user, { role: 'assistant', content: r.content })
+      pushTurns(...turns)
       const blocks: Block[] = []
       const cardKeys: string[] = []
-      let analyze: QueryInput | null = null
       for (const a of intent.actions) {
         if (a.op === 'new' || a.op === 'replace') {
           if (a.op === 'replace') {
@@ -173,30 +186,15 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
           cardKeys.push(m.key)
         } else if (a.op === 'query') blocks.push({ kind: 'query', q: toQuery(a.q), chart: a.q.chart })
         else if (a.op === 'oneoff') blocks.push({ kind: 'oneoff', from: a.from, to: a.to })
-        else if (a.op === 'ask') blocks.push({ kind: 'ask', options: a.options })
-        else if (a.op === 'analyze' && !analyze) analyze = a.q
+        else if (a.op === 'ask') {
+          const options = safeOptions(a.options, mode)
+          if (options.length) blocks.push({ kind: 'ask', options })
+        }
       }
       if (cardKeys.length) blocks.unshift({ kind: 'cards', keys: cardKeys })
-      patchBubble(bid, { waiting: !!analyze, text: safeReply(intent.reply, mode), blocks })
-      if (analyze) {
-        const q = toQuery(analyze)
-        const f = factsOf(otxs, cats, q, td)
-        const label = [q.kind === 'income' ? '收入' : '支出', q.parentId ? cats.find((c) => c.id === q.parentId)?.name : '', q.keyword ?? ''].filter(Boolean).join(' · ')
-        const p = analysisPrompt(f, cats, label)
-        const r2 = await useStore.getState().askAssistant('analysis', [{ role: 'system', content: p.system }, { role: 'user', content: p.user }], ctl.signal)
-        if (!alive()) return
-        const an = parseAnalysis(r2.content)
-        if (!an) {
-          patchBubble(bid, { waiting: false, text: safeReply(intent.reply, mode), blocks: [...blocks, { kind: 'query', q, chart: false }] })
-          return
-        }
-        const refIds = an.refs.map((x) => p.refIds[Number(x.slice(1)) - 1]).filter(Boolean)
-        const more: Block[] = [{ kind: 'query', q, chart: false }]
-        if (refIds.length) more.unshift({ kind: 'refs', txIds: refIds })
-        if (an.ask.length) more.push({ kind: 'ask', options: an.ask })
-        patchBubble(bid, { waiting: false, text: safeReply(an.reply, mode), blocks: [...blocks.filter((b) => b.kind !== 'ask'), ...more] })
-        pushTurns({ role: 'assistant', content: JSON.stringify({ reply: an.reply }) })
-      }
+      const txIds = [...new Set(intent.refs.flatMap((r) => idOfRef(r) ?? []))]
+      if (txIds.length) blocks.unshift({ kind: 'refs', txIds })
+      patchBubble(bid, { waiting: false, text: safeReply(intent.reply, mode), blocks, doubts })
     } catch (e) {
       if (useAssistant.getState().gen !== gen) return
       const k = e instanceof AssistantError ? e.kind : 'upstream'
@@ -232,7 +230,6 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
     touch()
   }
 
-  if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center" style={kb ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined} onClick={onClose}>
       <div className="absolute inset-0 bg-black/35" />
@@ -276,9 +273,10 @@ export function AssistantSheet({ open, onClose }: { open: boolean; onClose: () =
             ) : (
               <div key={b.id} className="self-start w-[94%] rounded-2xl rounded-bl-md bg-bg px-3.5 py-2.5 text-[15px] leading-relaxed">
                 {b.text ? <div className="whitespace-pre-wrap break-words">{b.text}</div> : null}
+                {b.doubts?.length ? <div className="text-xs text-expense mt-1">未能核对：{b.doubts.join('、')}</div> : null}
                 {b.waiting ? (
                   <div className="text-xs text-muted mt-1 flex items-center gap-2">
-                    思考中…
+                    {b.doing ?? '思考中'}…
                     <button type="button" className="underline" onClick={() => ctlRef.current?.abort()}>
                       停止
                     </button>
@@ -381,7 +379,7 @@ function BlockView(p: BlockProps) {
         ))}
       </div>
     )
-  if (blk.kind === 'refs') return <TxLinks txs={blk.txIds.map((id) => p.otxs.find((t) => t.id === id)).filter((t): t is Transaction => Boolean(t))} cats={p.cats} go={p.go} />
+  if (blk.kind === 'refs') return <TxLinks txs={blk.txIds.map((id) => p.otxs.find((t) => t.id === id)).filter((t): t is Transaction => Boolean(t))} cats={p.cats} go={p.go} book={p.otxs} />
   if (blk.kind === 'oneoff') return <OneoffCard {...p} from={blk.from} to={blk.to} />
   if (blk.kind === 'query') return <QueryCard {...p} q={blk.q} chart={blk.chart} />
   // 记账卡片（d几）和用电卡片（m几）按 AI 出的顺序排在一起
@@ -818,8 +816,10 @@ function MeterCard({ m, rows, specs, avgDays, todayYmd, onSave }: { m: MeterDraf
   )
 }
 
-function TxLinks({ txs, cats, go }: { txs: Transaction[]; cats: Category[]; go: (to: string) => void }) {
+/** book 给了就按实付写（指定了抵哪一笔的退款扣掉），旁边注明退了多少 */
+function TxLinks({ txs, cats, go, book }: { txs: Transaction[]; cats: Category[]; go: (to: string) => void; book?: Transaction[] }) {
   const byId = catMapOf(cats)
+  const back = useMemo(() => (book ? refundsByOrigin(book) : new Map<string, number>()), [book])
   if (!txs.length) return null
   return (
     <div className="flex flex-col gap-1.5 mt-2">
@@ -830,11 +830,12 @@ function TxLinks({ txs, cats, go }: { txs: Transaction[]; cats: Category[]; go: 
           <button key={t.id} type="button" className="flex items-center justify-between rounded-lg bg-card border border-line px-2.5 py-1.5 text-xs text-left" onClick={() => go(`/ledger?date=${t.date}`)}>
             <span className="text-muted truncate num">
               {fmtDateZh(t.date, false)} · {name}
+              {back.get(originOf(t)) ? ` · 已退${fmtYuan(back.get(originOf(t))!)}` : ''}
             </span>
             <span className="num shrink-0 ml-2">
               <span className={t.type === 'income' && !t.is_offset ? 'text-income' : 'text-expense'}>
                 {t.type === 'income' ? '+' : '-'}
-                {fmtYuan(Math.abs(t.amount))}
+                {fmtYuan(Math.abs(t.amount - (back.get(originOf(t)) ?? 0)))}
               </span>
               <span className="text-brand-ink"> ›</span>
             </span>

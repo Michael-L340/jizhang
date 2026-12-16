@@ -21,7 +21,9 @@ export const ONEOFF_RARE_MAX = 2
 
 /** 备注规范化：全角转半角、去首尾空白、连续空白并一个；自动备注当空 */
 export function normNote(note: string | null | undefined): string {
-  const s = (note ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')
+  if (!note) return ''
+  // 只有普通汉字和半角字符时 NFKC 什么都不改，跳过（查全部记录时它最费时间）
+  const s = (/^[\x20-\x7e\u4e00-\u9fff]*$/.test(note) ? note : note.normalize('NFKC')).trim().replace(/\s+/g, ' ')
   return (AUTO_NOTES as readonly string[]).includes(s) ? '' : s
 }
 
@@ -51,19 +53,46 @@ export function oneoffSpends(txs: readonly Transaction[], cats: readonly Categor
     const ck = `${p.parent.id}|${p.child?.id ?? ''}`
     catCount.set(ck, (catCount.get(ck) ?? 0) + 1)
   }
-  // 查的范围比 90 天长时，窗口外那几笔按它自己往前 90 天数（不然一年前的东西全成了「只出现一次」）
-  const isRareAt = (t: Transaction, pid: string, cid: string, n: string): boolean => {
-    const lo = addDays(t.date, -(ONEOFF_WINDOW_DAYS - 1))
-    let k = 0
-    const counted = new Set<string>()
-    for (const x of txs) {
-      if (!realSpend(x) || x.date < lo || x.date > t.date || counted.has(origId(x))) continue
-      counted.add(origId(x))
-      const q = catPathOf(x, byId)
-      if (!q || q.parent.id !== pid) continue
-      if (n ? normNote(x.note) === n : (q.child?.id ?? '') === cid) k++
+  // 查的范围比 90 天长时，窗口外那几笔按它自己往前 90 天数（不然一年前的东西全成了「只出现一次」）。
+  // 先按「一级|备注」「一级·二级」各建一张按日子排好的表，再二分：以前每一笔都把整本账扫一遍，两万笔要两秒
+  let byNote: Map<string, { date: string; id: string }[]> | null = null
+  let byCat: Map<string, { date: string; id: string }[]> | null = null
+  const index = () => {
+    byNote = new Map()
+    byCat = new Map()
+    const put = (m: Map<string, { date: string; id: string }[]>, k: string, t: Transaction) => {
+      const l = m.get(k)
+      if (l) l.push({ date: t.date, id: origId(t) })
+      else m.set(k, [{ date: t.date, id: origId(t) }])
     }
-    return n ? k <= 1 : k <= ONEOFF_RARE_MAX
+    for (const x of txs) {
+      if (!realSpend(x) || x.date > to) continue
+      const q = catPathOf(x, byId)
+      if (!q) continue
+      const n = normNote(x.note)
+      if (n) put(byNote, `${q.parent.id}|${n}`, x)
+      put(byCat, `${q.parent.id}|${q.child?.id ?? ''}`, x)
+    }
+    for (const m of [byNote, byCat]) for (const l of m.values()) l.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  }
+  const isRareAt = (t: Transaction, pid: string, cid: string, n: string): boolean => {
+    if (!byNote || !byCat) index()
+    const l = (n ? byNote!.get(`${pid}|${n}`) : byCat!.get(`${pid}|${cid}`)) ?? []
+    const max = n ? 1 : ONEOFF_RARE_MAX
+    const lo = addDays(t.date, -(ONEOFF_WINDOW_DAYS - 1))
+    let a = 0
+    let b = l.length
+    while (a < b) {
+      const m = (a + b) >> 1
+      if (l[m].date < lo) a = m + 1
+      else b = m
+    }
+    const ids = new Set<string>()
+    for (; a < l.length && l[a].date <= t.date; a++) {
+      ids.add(l[a].id)
+      if (ids.size > max) return false
+    }
+    return true
   }
   const out: Transaction[] = []
   for (const t of txs) {

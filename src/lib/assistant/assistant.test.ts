@@ -6,8 +6,8 @@ import { factsOf, ledgerLinkOf, prevRange, type Query } from './facts'
 import { OUTER_FORBIDDEN, safeReply } from './guard'
 import { makeMeterDraft, meterDayRow, meterDoubt, meterExisting, meterProblem, resolveMeter } from './meterDraft'
 import { normNote, oneoffSpends } from './oneoff'
-import { analysisPrompt, intentSystem } from './prompt'
-import { parseAnalysis, parseIntent, parseJsonObject, type DraftInput } from './protocol'
+import { intentSystem } from './prompt'
+import { parseIntent, parseJsonObject, type DraftInput } from './protocol'
 import { outerBook } from '../facade'
 import { parseAiYuan } from '../money'
 import { dayIdFor, type MeterSpec } from '../powerDays'
@@ -126,8 +126,10 @@ describe('AI 回复当不可信输入：只留白名单里的动作', () => {
     expect(it.actions[1]).toMatchObject({ draft: { installments: 1 } })
     expect(parseIntent('{"reply":"","actions":[]}', T)).toBeNull()
   })
-  it('分析的回复：refs 只认 r1–r99、最多 3 个', () => {
-    expect(parseAnalysis(JSON.stringify({ reply: '一段话', refs: ['r1', 't9', 'r2', 'r3', 'r4'], ask: ['a', 'b', 'c'] }))).toEqual({ reply: '一段话', refs: ['r1', 'r2', 'r3'], ask: ['a', 'b'] })
+  it('refs 只认 r 加数字、最多 3 个；只有 look 没有 reply 也算数；不认识的查法丢掉、没写范围的丢掉', () => {
+    expect(parseIntent('{"reply":"好","refs":["r1","x","r12","r3","r4"]}', '2026-11-25')!.refs).toEqual(['r1', 'r12', 'r3'])
+    const it = parseIntent(JSON.stringify({ look: [{ do: 'sum', from: '2026-11-01', to: '2026-12-31', cats: ['午餐'], by: '随便' }, { do: 'drop', from: '2026-11-01', to: '2026-11-02' }, { do: 'list', cats: [] }, { do: 'list', from: '2026-11-01', to: '2026-11-02', limit: 999 }] }), '2026-11-25')!
+    expect(it.looks).toMatchObject([{ do: 'sum', by: '', to: '2026-11-25', cats: ['午餐'] }, { do: 'list', limit: 40 }])
   })
 })
 
@@ -307,9 +309,9 @@ describe('查账的数：App 自己算', () => {
   it('合计是净额（退款扣掉）、转账不算；构成和占比', () => {
     const f = factsOf(book, CATS, q({}), T)
     expect(f.total).toBe(350000 + 2500 + 3000 - 500)
-    expect(f.count).toBe(4)
+    // 退款不算一笔：3 笔支出 + 1 条退款（以前写成「4 笔」）
+    expect([f.count, f.refunds]).toEqual([3, 1])
     expect(f.parts.map((p) => [p.name, p.total, p.sharePct])).toEqual([['经常生活开支', 350000, 99], ['日常开支', 5000, 1]])
-    expect(f.top2SharePct).toBe(100)
   })
   it('限定一级就按二级拆；上一段 = 上个月同样的几号', () => {
     const f = factsOf(book, CATS, q({ parentId: 'daily' }), T)
@@ -325,19 +327,16 @@ describe('查账的数：App 自己算', () => {
 })
 
 describe('里外：外页面下发给 AI 的东西里没有里页面的东西', () => {
-  it('哨兵：藏起来的那笔的备注、金额不出现在两步的提示词里', () => {
+  it('哨兵：藏起来的那笔的备注、金额不出现在提示词里', () => {
     const T = '2026-11-25'
     const hidden = tx('2026-11-11', 'expense', 77777, 'digital', { note: '哨兵备注XYZ', hidden: true })
     const book = [tx('2026-11-03', 'expense', 2500, 'lunch', { note: '麦当劳' }), hidden]
     const o = outerBook(book, ACCS, [], 'outer')
     const f = factsOf(o, CATS, { kind: 'expense', from: '2026-11-01', to: T, parentId: null, childId: null, keyword: null }, T)
-    const p = analysisPrompt(f, CATS, '支出')
-    const all = p.system + p.user + intentSystem({ cats: CATS, accounts: ACCS, drafts: [], todayYmd: T })
+    expect(f.total).toBe(2500)
+    const all = intentSystem({ cats: CATS, accounts: ACCS, drafts: [], todayYmd: T })
     expect(all).not.toContain('哨兵备注XYZ')
     expect(all).not.toContain('777.77')
-    expect(p.refIds).not.toContain(hidden.id)
-    // 对照：里页面那本账里有它（证明测试本身能看见）
-    expect(analysisPrompt(factsOf(book, CATS, f.q, T), CATS, '支出').user).toContain('哨兵备注XYZ')
   })
   it('外页面下 AI 的话里出现里外相关的字 → 整句换掉；里页面原样', () => {
     for (const w of OUTER_FORBIDDEN) expect(safeReply(`有一笔${w}的记录`, 'outer')).not.toContain(w)

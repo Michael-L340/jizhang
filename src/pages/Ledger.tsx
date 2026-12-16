@@ -64,6 +64,8 @@ export function Ledger() {
   const scrolledFor = useRef<string | null>(null)
   const stickyRef = useRef<HTMLDivElement>(null)
 
+  const broughtWord = useRef(false)
+
   // 从统计页跳过来时带着 ym / date，点二级分类进来还带着 type / cat / sub；进阶分析的图还会带 cat=all、acc
   useEffect(() => {
     const qYm = params.get('ym')
@@ -83,8 +85,11 @@ export function Ledger() {
     const jumped = filterFromQuery(params)
     if (jumped) {
       // 搜索一开就无视月份，那样带过来的月份和分类会对不上，所以先关掉
-      setQ('')
-      setSearchOpen(false)
+      // 例外：助手按关键词查的，连词一起带过来（q），不然点进来是那段时间的全部支出
+      const qWord = params.get('q') ?? ''
+      setQ(qWord)
+      broughtWord.current = qWord !== ''
+      setSearchOpen(qWord !== '')
       setFilter(jumped)
     }
     setParams({}, { replace: true })
@@ -94,7 +99,9 @@ export function Ledger() {
   const previousMode = useRef(resume ? mode : null)
   // 退回外页面时清掉搜索词、收起搜索框：里页面搜过藏起来的记录，词留在框里等于把线索摆在外页面上
   useEffect(() => {
-    if (mode === 'outer' && previousMode.current !== 'outer') {
+    // 刚进这一页、词是助手这一次带过来的：不清（助手的对话一切换里外就清空，带来的词一定是当前模式的）
+    const keep = previousMode.current === null && broughtWord.current
+    if (mode === 'outer' && previousMode.current !== 'outer' && !keep) {
       setQ('')
       setSearchOpen(false)
     }

@@ -7,7 +7,7 @@ import { create } from 'zustand'
 import type { Draft } from './drafts'
 import type { MeterDraft } from './meterDraft'
 import type { Query } from './facts'
-import type { ChatMsg } from './prompt'
+import type { Turn } from './run'
 import { useStore } from '../store'
 import type { Mode } from '../facade'
 
@@ -31,6 +31,10 @@ export interface Bubble {
   blocks: Block[]
   /** 还在等 AI */
   waiting?: boolean
+  /** 等的时候写「正在查：…」 */
+  doing?: string
+  /** 核对不上的那几个数 */
+  doubts?: string[]
 }
 
 interface SessionState {
@@ -43,12 +47,14 @@ interface SessionState {
   drafts: Draft[]
   /** 用电卡片（2026-11-28 读数，2026-12-11 起按天），和记账卡片分开放，代号共用一个计数（d1、m2、d3…） */
   meters: MeterDraft[]
-  turns: ChatMsg[]
+  turns: Turn[]
+  /** 发给 AI 的代号：refs[0] 就是 r1。真实 id 不出手机 */
+  refs: string[]
   nextId: number
   nextDraft: number
 }
 
-const fresh = (mode: Mode, gen: number): SessionState => ({ mode, gen, lastActive: Date.now(), bubbles: [], drafts: [], meters: [], turns: [], nextId: 1, nextDraft: 1 })
+const fresh = (mode: Mode, gen: number): SessionState => ({ mode, gen, lastActive: Date.now(), bubbles: [], drafts: [], meters: [], turns: [], refs: [], nextId: 1, nextDraft: 1 })
 
 export const useAssistant = create<SessionState>(() => fresh('outer', 0))
 
@@ -104,7 +110,17 @@ export function getMeter(key: string): MeterDraft | undefined {
   return useAssistant.getState().meters.find((m) => m.key === key)
 }
 
-export function pushTurns(...t: ChatMsg[]): void {
+export function refOf(id: string): string {
+  const { refs } = useAssistant.getState()
+  const i = refs.indexOf(id)
+  if (i >= 0) return `r${i + 1}`
+  useAssistant.setState({ refs: [...refs, id] })
+  return `r${refs.length + 1}`
+}
+
+export const idOfRef = (ref: string): string | undefined => useAssistant.getState().refs[Number(ref.slice(1)) - 1]
+
+export function pushTurns(...t: Turn[]): void {
   useAssistant.setState((s) => ({ turns: [...s.turns, ...t].slice(-MAX_TURNS) }))
 }
 

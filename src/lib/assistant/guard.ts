@@ -9,3 +9,8 @@ export function safeReply(text: string, mode: Mode): string {
   if (mode === 'inner') return text
   return OUTER_FORBIDDEN.some((w) => text.includes(w)) ? '无法回答此问题，请换个问题。' : text
 }
+
+/** 可点的选项也是 AI 写的字，外页面下同样过一遍：带那几个字的直接不给 */
+export function safeOptions(options: readonly string[], mode: Mode): string[] {
+  return mode === 'inner' ? [...options] : options.filter((o) => !OUTER_FORBIDDEN.some((w) => o.includes(w)))
+}

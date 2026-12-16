@@ -1,6 +1,6 @@
 // 和 AI 之间的「协议」：AI 回的 JSON 一律当成不可信的输入，在这里逐个字段校验，只留白名单里的动作。纯函数。
-// 两步走（2026-11-25 和用户定的，Codex 审过）：第一步 AI 只说「要干什么」（出卡片 / 查什么 / 要不要分析）；
-// 第二步只在分析时有：App 把算好的数交给 AI，让它写那段话。
+// AI 每次回一个 JSON：要么 look（要查什么，App 查好再发给它，可以来回几轮），要么 reply + actions（回答、出卡片）。
+// 2026-12-16 起（用户：「让 AI 有较大权限读取数据，不要限制它的思维」）；之前是固定两步，第二步看不到用户问了什么。
 
 export interface DraftInput {
   kind: 'expense' | 'income' | 'transfer'
@@ -22,6 +22,7 @@ export interface DraftInput {
   face?: unknown
 }
 
+import { LIST_MAX, SUM_BY, type Look, type LookFilter, type SumBy } from './lookup'
 import type { MeterInput } from './meterDraft'
 
 export interface QueryInput {
@@ -38,7 +39,6 @@ export type Action =
   | { op: 'new'; draft: DraftInput }
   | { op: 'replace'; id: string; draft: DraftInput }
   | { op: 'query'; q: QueryInput }
-  | { op: 'analyze'; q: QueryInput }
   | { op: 'oneoff'; from: string; to: string }
   | { op: 'ask'; options: string[] }
   | { op: 'meter'; m: MeterInput }
@@ -46,13 +46,10 @@ export type Action =
 export interface Intent {
   reply: string
   actions: Action[]
-}
-
-export interface Analysis {
-  reply: string
-  /** 「r1」「r2」：App 发过去的关键几笔的代号（不发真实 id） */
+  /** 回答里提到的几笔的代号（查明细时给它的 r1、r2…），最多 3 个 */
   refs: string[]
-  ask: string[]
+  /** 还要查的；非空 = 这一轮先不回答 */
+  looks: Look[]
 }
 
 const str = (v: unknown, max = 40): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -123,11 +120,48 @@ function queryInput(o: Record<string, unknown>, todayYmd: string): QueryInput | 
   return { kind: o.kind === 'income' ? 'income' : 'expense', parent: str(o.parent), child: str(o.child), keyword: str(o.keyword, 20), from, to, chart: o.chart === true }
 }
 
-/** 第一步的回复 → 意图。reply 必须有；动作最多 8 个，不认识的、字段不对的直接丢掉 */
+const LOOKS_MAX = 6
+const yuanOrNull = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.replace(/,/g, '')) : NaN
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+function lookInput(o: Record<string, unknown>, todayYmd: string): Look | null {
+  const range = queryInput(o, todayYmd)
+  switch (o.do) {
+    case 'calc':
+      return str(o.expr, 200) ? { do: 'calc', expr: str(o.expr, 200) } : null
+    case 'balance':
+      return { do: 'balance', on: isYmd(str(o.on, 10)) ? str(o.on, 10) : '' }
+    case 'credit':
+      return { do: 'credit', account: str(o.account) }
+    case 'prepaid':
+      return { do: 'prepaid' }
+    case 'power':
+    case 'oneoff':
+      return range ? { do: o.do, from: range.from, to: range.to } : null
+    case 'sum':
+    case 'list': {
+      if (!range) return null
+      const f: LookFilter = {
+        kind: o.kind === 'income' || o.kind === 'transfer' ? o.kind : 'expense', from: range.from, to: range.to,
+        cats: (Array.isArray(o.cats) ? o.cats : typeof o.cats === 'string' ? [o.cats] : []).map((x) => str(x)).filter(Boolean).slice(0, 12),
+        keyword: str(o.keyword, 20), account: str(o.account), min: yuanOrNull(o.min), max: yuanOrNull(o.max),
+      }
+      if (o.do === 'sum') return { do: 'sum', by: (SUM_BY as readonly unknown[]).includes(o.by) ? (o.by as SumBy) : '', ...f }
+      const n = Math.round(Number(o.limit))
+      return { do: 'list', sort: o.sort === 'date' ? 'date' : 'amount', limit: n >= 1 ? Math.min(n, LIST_MAX) : 15, ...f }
+    }
+    default:
+      return null
+  }
+}
+
+/** AI 的一次回复。reply、actions、look 至少有一样；动作最多 8 个、一轮最多查 6 项，不认识的、字段不对的直接丢掉 */
 export function parseIntent(text: string, todayYmd: string): Intent | null {
   const o = parseJsonObject(text)
   if (!o) return null
-  const reply = str(o.reply, 400)
+  const reply = str(o.reply, 1500)
   const actions: Action[] = []
   const list = Array.isArray(o.actions) ? o.actions.slice(0, 8) : []
   for (const raw of list) {
@@ -138,9 +172,9 @@ export function parseIntent(text: string, todayYmd: string): Intent | null {
       if (!d) continue
       if (a.op === 'new') actions.push({ op: 'new', draft: d })
       else if (str(a.id)) actions.push({ op: 'replace', id: str(a.id), draft: d })
-    } else if (a.op === 'query' || a.op === 'analyze') {
+    } else if (a.op === 'query') {
       const q = queryInput(a, todayYmd)
-      if (q) actions.push({ op: a.op, q })
+      if (q) actions.push({ op: 'query', q })
     } else if (a.op === 'oneoff') {
       const q = queryInput({ ...a, kind: 'expense' }, todayYmd)
       if (q) actions.push({ op: 'oneoff', from: q.from, to: q.to })
@@ -152,17 +186,11 @@ export function parseIntent(text: string, todayYmd: string): Intent | null {
       if (options.length) actions.push({ op: 'ask', options })
     }
   }
-  if (!reply && !actions.length) return null
-  return { reply, actions }
-}
-
-/** 第二步（分析）的回复 */
-export function parseAnalysis(text: string): Analysis | null {
-  const o = parseJsonObject(text)
-  if (!o) return null
-  const reply = str(o.reply, 1200)
-  if (!reply) return null
-  const refs = Array.isArray(o.refs) ? o.refs.map((x) => str(x, 4)).filter((x) => /^r\d{1,2}$/.test(x)).slice(0, 3) : []
-  const ask = Array.isArray(o.ask) ? o.ask.map((x) => str(x, 30)).filter(Boolean).slice(0, 2) : []
-  return { reply, refs, ask }
+  const looks = (Array.isArray(o.look) ? o.look : []).slice(0, LOOKS_MAX).flatMap((x): Look[] => {
+    const l = x && typeof x === 'object' ? lookInput(x as Record<string, unknown>, todayYmd) : null
+    return l ? [l] : []
+  })
+  const refs = Array.isArray(o.refs) ? o.refs.map((x) => str(x, 5)).filter((x) => /^r\d{1,3}$/.test(x)).slice(0, 3) : []
+  if (!reply && !actions.length && !looks.length) return null
+  return { reply, actions, refs, looks }
 }
