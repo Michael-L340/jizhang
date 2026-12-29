@@ -2,8 +2,8 @@
 //
 // 图怎么算全在 lib/more/*.ts（纯函数），这里只管三件事：备好那本账和时间、按「自定义」排好的顺序画卡、接点击。
 // 月份和时间范围不另起炉灶——和统计页读同一对钥匙、调同一个 rangeBounds，两页的「近一年」是同一段。
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { accountColor } from '../components/AccountIcon'
 import { AssistantRow } from '../components/AssistantButton'
 import type { ChartOption } from '../components/Chart'
@@ -26,13 +26,6 @@ const Chart = lazy(() => import('../components/ChartMore'))
 /** y 轴那列数字要占掉的宽度，和统计页同一个数 */
 const AXIS_GUTTER = 44
 
-/**
- * 上次离开这一页时滚到了哪（.app-main 的 scrollTop）。只放内存：从这一页点图跳去流水、
- * 再点底部「统计」回来（TabBar 记得上次停在进阶分析），接着看刚才那张卡，不用从头找。
- * 只有从统计页的入口卡进来才回到顶上（入口卡带 state.fromEntry）。
- */
-let savedScroll = 0
-
 export function StatsMore() {
   const txs = useStore((s) => s.transactions)
   const cats = useStore((s) => s.categories)
@@ -44,7 +37,6 @@ export function StatsMore() {
   const byRepay = useRepayOpts()
   const otxs = useMemo(() => outerBook(txs, accounts, fadj, mode, byRepay), [txs, accounts, fadj, mode, byRepay])
   const nav = useNavigate()
-  const loc = useLocation()
 
   // 和统计页同一对钥匙：这边翻了月份、换了范围，回统计页也是这个
   const [ym, setYm] = useRecentState('jz_stats_ym', () => monthOf(today()))
@@ -83,28 +75,6 @@ export function StatsMore() {
   const hint = rangeHint(keys)
   // 「自定义」弹层分两组；页面最底下那行「还有 N 张图没打开」也数的是没显示那组
   const groups = panelGroups(layout)
-
-  // 从统计页入口卡进来（state.fromEntry）：滚动容器还停在统计页最底下，回到顶上。
-  // 别的路进来（点底部「统计」回来、系统返回）：回到上次离开时的位置，刚才点的那张卡还在眼前。
-  // 卡片的高度第一帧就定了（图没加载完时 Suspense 占着同样高的位置），所以 layout effect 里滚就准
-  const fromEntry = Boolean((loc.state as { fromEntry?: boolean } | null)?.fromEntry)
-  useLayoutEffect(() => {
-    const el = document.querySelector('.app-main')
-    if (!el) return
-    if (fromEntry) savedScroll = 0
-    el.scrollTo({ top: savedScroll })
-    const onScroll = () => {
-      savedScroll = el.scrollTop
-    }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  // 把这条历史记录上的记号擦掉：不然从流水页按系统返回回到这一条，又被当成「从入口进来」滚回顶上
-  useEffect(() => {
-    if (fromEntry) nav(loc.pathname, { replace: true, state: null })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   const go = (q: string | null) => {
     if (q) nav(`/ledger?${q}`)

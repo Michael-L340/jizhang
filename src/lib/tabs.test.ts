@@ -31,20 +31,3 @@ describe('「统计」标签点下去去哪', () => {
     expect(src).toMatch(/if \(isStatsPath\(pathname\)\) lastStats\.current = pathname/)
   })
 })
-
-describe('从进阶分析跳去流水、再回来：停在原来那张卡上', () => {
-  // 页面测不了（没有 DOM），守源码。
-  const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
-
-  it('只有从统计页入口卡进来才滚回顶上；别的路回来（点「统计」、系统返回）滚回上次的位置', () => {
-    // 变异：StatsMore 退回每次挂载都 scrollTo({ top: 0 })（改前的写法）→ 红
-    // 变异：入口卡不带 state.fromEntry → 红
-    expect(read('../pages/Stats.tsx')).toMatch(/nav\('\/stats\/more', \{ state: \{ fromEntry: true \} \}\)/)
-    const src = read('../pages/StatsMore.tsx')
-    expect(src).toMatch(/if \(fromEntry\) savedScroll = 0/)
-    expect(src).toMatch(/el\.scrollTo\(\{ top: savedScroll \}\)/)
-    expect(src).not.toMatch(/scrollTo\(\{ top: 0 \}\)/)
-    // 进来之后把记号擦掉，系统返回回到这一条时不再当成「从入口进来」
-    expect(src).toMatch(/if \(fromEntry\) nav\(loc\.pathname, \{ replace: true, state: null \}\)/)
-  })
-})

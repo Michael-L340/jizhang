@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { HOLD_MS } from '../lib/facade'
 import { useStore } from '../lib/store'
-import { isStatsPath, statsTabTarget } from '../lib/tabs'
+import { isStatsPath, STATS_ROOT, statsTabTarget } from '../lib/tabs'
 
 /**
  * 五个标签页的图标。全部是单条 path，viewBox 24、22px 渲染、1.8 描边。
@@ -132,6 +132,11 @@ export function TabBar() {
                 if (pathname === t.to && RESET_ON_REPEAT_TAP.includes(t.to)) {
                   e.preventDefault()
                   nav(t.to, { replace: true, state: { resetAt: Date.now() } })
+                } else if (t.to === '/stats' && isStatsPath(pathname)) {
+                  // 在进阶分析点「统计」也是再点一下底栏：回统计页、到顶上（用户 2026-12-29「再点击底栏才滚回上面」）。
+                  // push 不 replace：按返回还能回进阶分析
+                  e.preventDefault()
+                  nav(STATS_ROOT, { state: { resetAt: Date.now() } })
                 }
               }}
               className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 text-[11px] ${isActive ? 'text-brand-ink' : 'text-muted'}`}

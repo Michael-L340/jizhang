@@ -1,11 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { createHashRouter, Outlet, RouterProvider, useLocation, useNavigationType } from 'react-router-dom'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { TabBar } from './components/TabBar'
 import { Toast } from './components/Toast'
 import { useStore } from './lib/store'
-import { ledgerPosition } from './lib/ledgerPosition'
+import { leavePage, noteScroll, scrollOnNav, staleAfterAway, type Place } from './lib/scrollMemory'
 import { Accounts } from './pages/Accounts'
 import { Categories } from './pages/Categories'
 import { Params } from './pages/Params'
@@ -114,19 +114,43 @@ function Root() {
 
 /** 带底部 Tab 的外壳 */
 function Shell() {
-  const { pathname, key } = useLocation()
+  const { pathname, key, search, state } = useLocation()
   const navigationType = useNavigationType()
   const mode = useStore((s) => s.mode)
-  // 几个标签页共用这一个滚动容器，切页时它不会归零：首页滑到底再点「全部 ›」，流水页一打开就在中间。
-  // 进阶分析自己记着位置（StatsMore 的 savedScroll），它不归零
+  // 几个页面共用这一个滚动容器，每一页停在哪由 lib/scrollMemory.ts 记着、在这里统一滚（规矩写在那个文件开头）
+  const mainRef = useRef<HTMLElement>(null)
+  const here = useRef({ pathname, mode })
+  const prev = useRef<Place | null>(null)
+  // 父组件的 layout effect 在子页面的之后跑：这时新页面已经画好、还没上屏，滚过去不闪
+  useLayoutEffect(() => {
+    // 点底栏回顶上：按返回回到这一条时 state 还带着 resetAt，那次不算
+    const reset = Boolean((state as { resetAt?: number } | null)?.resetAt) && navigationType !== 'POP'
+    const top = scrollOnNav(prev.current, { pathname, key, mode, navigationType, search, reset }, Date.now())
+    prev.current = { pathname, key, mode }
+    here.current = { pathname, mode }
+    if (top !== null) mainRef.current?.scrollTo({ top })
+  }, [pathname, key, mode, navigationType, search, state])
   useEffect(() => {
-    if (pathname === '/stats/more') return
-    if (pathname === '/ledger' && navigationType === 'POP' && ledgerPosition.key === key && ledgerPosition.mode === mode) return
-    document.querySelector('.app-main')?.scrollTo({ top: 0 })
-  }, [pathname, key, navigationType, mode])
+    const el = mainRef.current
+    if (!el) return
+    let hiddenAt: number | null = null
+    const onScroll = () => noteScroll(here.current.pathname, el.scrollTop, Date.now(), here.current.mode)
+    const onVisible = () => {
+      if (document.hidden) hiddenAt = Date.now()
+      else if (staleAfterAway(hiddenAt, Date.now())) el.scrollTo({ top: 0 })
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      // 去记一笔页时整个 Shell 卸掉：从这一刻起算多久没来
+      leavePage(here.current.pathname, Date.now())
+      el.removeEventListener('scroll', onScroll)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
   return (
     <div className="flex-1 min-h-0 flex flex-col safe-top">
-      <main className="app-main pb-2">
+      <main ref={mainRef} className="app-main pb-2">
         <Outlet />
       </main>
       <TabBar />

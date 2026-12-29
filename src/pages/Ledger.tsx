@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AccountIcon } from '../components/AccountIcon'
 import { AssistantButton } from '../components/AssistantButton'
 import { ChipGroup } from '../components/ChipGroup'
@@ -13,7 +13,7 @@ import { searchTx, type SearchNames } from '../lib/search'
 import { fmtDateRel, fmtDateZh, fmtMonthZh, today } from '../lib/date'
 import { ALL_MONTHS, daysToShow, monthSections, PAGE_DAYS, ymFromQuery } from '../lib/ledger'
 import { offsetLinks } from '../lib/offsetLink'
-import { ledgerPosition } from '../lib/ledgerPosition'
+import { noteDays, recallScroll } from '../lib/scrollMemory'
 import { useAccountMap, useCategoryMap, useRecentState, useTabReset, useRepayOpts } from '../lib/hooks'
 import { outerBook, outerList } from '../lib/facade'
 import { repayCover } from '../lib/byRepay'
@@ -50,9 +50,9 @@ export function Ledger() {
   const showToast = useStore((s) => s.showToast)
 
   const [params, setParams] = useSearchParams()
-  const { key } = useLocation()
-  const navigationType = useNavigationType()
-  const [resume] = useState(() => navigationType === 'POP' && ledgerPosition.key === key && ledgerPosition.mode === mode ? { ...ledgerPosition } : null)
+  // 回到上次停的位置（lib/scrollMemory.ts，滚动由 App.tsx 的 Shell 管）：这里只负责先画出离开时画到的那么多天。
+  // 带参数跳进来的是去看指定的东西，从头画
+  const [resume] = useState(() => (params.toString() ? null : recallScroll('/ledger', Date.now(), mode)))
   // 月份、搜索词、筛选都是「这次在看什么」：点进一笔改完回来还在，隔几个小时再开就回到全部。
   // 默认看全部、一直往下翻，选了某个月才只看那个月（用户 2026-10-01）。从别的页带参数跳过来时参数优先。
   const [ym, setYm] = useRecentState('jz_ledger_ym', () => ymFromQuery(params.get('ym'), params.get('date')) ?? ALL_MONTHS)
@@ -258,20 +258,8 @@ export function Ledger() {
   const sections = useMemo(() => (sectioned ? monthSections(groups.slice(0, shown), groups) : [{ ym, expense: 0, income: 0, days: groups }]), [sectioned, groups, shown, ym])
   const hasMore = shown < groups.length
 
-  // 先画出离开时已加载的日期，再恢复位置；保存和直接返回都走同一条历史记录。
-  useLayoutEffect(() => {
-    document.querySelector('.app-main')?.scrollTo({ top: resume?.top ?? 0, behavior: 'instant' })
-  }, [resume])
-  useLayoutEffect(() => {
-    const el = document.querySelector('.app-main')
-    if (!el) return
-    const remember = () => {
-      Object.assign(ledgerPosition, { key, mode, top: el.scrollTop, days: Math.max(limit, shown) })
-    }
-    remember()
-    el.addEventListener('scroll', remember, { passive: true })
-    return () => el.removeEventListener('scroll', remember)
-  }, [key, mode, limit, shown])
+  // 记下画到了多少天，回来时先画出这么多，Shell 才滚得到原来的位置
+  useEffect(() => noteDays('/ledger', Math.max(limit, shown), Date.now(), mode), [limit, shown, mode])
   // 从搜索跳到更早的一天后，高亮结束也不能把那一段收回去。
   useEffect(() => {
     if (shown > limit) setLimit(shown)

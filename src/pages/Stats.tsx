@@ -737,8 +737,8 @@ export function Stats() {
       </div>
 
       {/* 进阶分析的入口：那一页的月份和时间范围就是这一页的（同一对钥匙）。
-          fromEntry：只有从这里进去才回到那一页顶上；点图跳去流水再回来时停在原来那张卡上 */}
-      <button type="button" className="card w-full p-4 mb-3 flex items-center gap-3 text-left active:opacity-70" onClick={() => nav('/stats/more', { state: { fromEntry: true } })}>
+          进去停在哪由 lib/scrollMemory.ts 管：10 分钟内回来停在上次那张卡上 */}
+      <button type="button" className="card w-full p-4 mb-3 flex items-center gap-3 text-left active:opacity-70" onClick={() => nav('/stats/more')}>
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-semibold">进阶分析</span>
         </span>
