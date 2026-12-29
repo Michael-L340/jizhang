@@ -163,7 +163,7 @@ function NumRow({ spec, value, onSave }: { spec: NumPrefSpec; value: number; onS
 }
 
 /**
- * 白条：甲「白条支出按还款日算」（2026-12-09，lib/byRepay.ts）+ 开着时多付的利息 / 手续费算到哪个分类。
+ * 白条：甲「白条支出按还款日算」（2026-12-09，lib/byRepay.ts；2026-12-29 起只拆分期的单，开关改叫「分期按还款日算」）+ 开着时多付的利息 / 手续费算到哪个分类。
  * 不归「恢复默认」管（那个只管用电那几个数，和电价一样）。
  */
 function CreditGroup() {
@@ -194,17 +194,17 @@ function CreditGroup() {
     <div className="mb-3">
       <div className="flex items-center gap-1.5 text-[11px] text-muted px-1 mb-1.5 tracking-wide">
         白条
-        <HelpTip title="白条支出按还款日算">
-          <p>开启后，白条上的支出按还款日计入统计：哪笔还款还掉了它，就算在那天；未还的部分留在下单日。</p>
+        <HelpTip title="分期按还款日算">
+          <p>开启后，白条上分期的单按还款日计入统计：哪笔还款还掉了哪一期，那一期就算在那天；未还的期留在下单日。一次还清的单照常算在下单日。</p>
           <p>例：9/10分3期买了3000，10/10还了1000，则9月计2000、10月计1000。</p>
           <p>只影响统计、首页、日历和流水每日合计；账户余额、白条账单、原始记录都不变。</p>
-          <p>还款金额与勾选不符时：少付的「不用还了」从支出里扣掉，多付的「利息 / 手续费」计入支出。</p>
+          <p>还款金额与勾选不符时：少付的「不用还了」从支出里扣掉，多付的「利息 / 手续费」计入支出，都算在还款那天。</p>
         </HelpTip>
       </div>
       <div className="card px-4">
         <div className="py-3.5 flex items-center justify-between gap-3 border-b border-line last:border-0">
-          <span className="text-[15px]">白条支出按还款日算</span>
-          <Switch on={on} disabled={busy} label="白条支出按还款日算" onChange={(v) => void save(BY_REPAY_PREF.id, BY_REPAY_PREF.key, v ? '1' : '0')} />
+          <span className="text-[15px]">分期按还款日算</span>
+          <Switch on={on} disabled={busy} label="分期按还款日算" onChange={(v) => void save(BY_REPAY_PREF.id, BY_REPAY_PREF.key, v ? '1' : '0')} />
         </div>
         {on ? (
           <div className="py-3.5 flex items-center justify-between gap-3">

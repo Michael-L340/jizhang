@@ -154,11 +154,14 @@ describe('2026-12-16 和 Codex 一起查出来的', () => {
     expect(runLook({ do: 'forecast' }, c)).toMatchObject({ 预计: { 元: 1800 } })
     const back = ctxOf([tx('2026-12-05', 'expense', 1000, 'lunch'), tx('2026-12-06', 'income', 5000, 'lunch', { is_offset: true }), tx('2026-12-07', 'expense', 9000, 'move')])
     expect(runLook({ do: 'forecast' }, back)).toMatchObject({ 由这几块组成: [{ 元: 50 }, { 元: 0 }] })
-    const old = tx('2026-11-20', 'expense', 60000, 'move', { account_id: 'jd' })
+    // 只有分期的旧单按还款日算进这个月（用户 2026-12-29）：分三期的 600 这个月到期 200；一次还清的留在下单那个月，不加
+    const old = tx('2026-11-20', 'expense', 60000, 'move', { account_id: 'jd', installments: 3 })
     const accounts = [...ACCS, acc('jd', '京东白条', 'credit', { repay_day: 17 })]
     const on = { ...ctxOf([old]), accounts, byRepay: true }
-    expect(runLook({ do: 'forecast' }, on)).toMatchObject({ 预计: { 元: 600 }, 由这几块组成: [{}, {}, { 名: '京东白条这个月要还的旧单', 元: 600 }] })
+    expect(runLook({ do: 'forecast' }, on)).toMatchObject({ 预计: { 元: 200 }, 由这几块组成: [{}, {}, { 名: '京东白条这个月要还的旧单', 元: 200 }] })
     expect(runLook({ do: 'forecast' }, { ...on, facts: new Registry(), byRepay: false })).toMatchObject({ 预计: { 元: 0 } })
+    const once = { ...ctxOf([{ ...old, installments: null }]), accounts, byRepay: true }
+    expect(runLook({ do: 'forecast' }, once)).toMatchObject({ 预计: { 元: 0 } })
   })
   it('白条逾期：只算过了还款日还没还的', () => {
     const c = ctxOf([tx('2026-11-20', 'expense', 5000, 'move', { account_id: 'hb' }), tx('2026-12-10', 'expense', 3000, 'move', { account_id: 'hb' })])

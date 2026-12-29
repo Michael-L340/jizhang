@@ -12,6 +12,7 @@ import { ENOUGH, SHORT } from './fill'
 import { NEVER_ONEOFF, normNote, oneoffSpends } from './oneoff'
 import { countV, dateV, degV, diffV, md, pctV, rangeText, Registry, rowOf, yuanText, yuanV, type Fact, type Item, type Range, type Val } from './registry'
 import { balances, bookedDate, creditBill, isCredit, offsetLinkOf } from '../compute'
+import { splitsOnRepay } from '../byRepay'
 import { addDays, daysBetween, monthOf, monthRange as monthEnds, shiftMonth } from '../date'
 import { rangeDays } from '../range'
 import { dayMap, monthStat, type MeterSpec } from '../powerDays'
@@ -57,7 +58,7 @@ export interface LookCtx {
   avgDays: number
   todayYmd: string
   facts: Registry
-  /** 「白条支出按还款日算」开着：以前下的单这个月还，也算这个月的支出（月底预计要加上） */
+  /** 「白条支出按还款日算」开着：以前下的分期单这个月还，也算这个月的支出（月底预计要加上） */
   byRepay?: boolean
 }
 
@@ -475,11 +476,11 @@ function forecast(c: LookCtx, byId: ById): object {
     if (regular || monthly) fixed.set(regular ? cat(t) : key(t), [...(fixed.get(regular ? cat(t) : key(t)) ?? []), t])
   }
   const fs = [...fixed.values()].map((ts) => c.facts.add({ kind: 'group', name: labelOf(ts[0], byId), names: namesOf(ts[0], c, byId), side: 'expense', range: monthRange(shiftMonth(ym, -1)), main: yuanV(total(ts)), items: itemsOf(ts), note: '上个月有，这个月还没出现' }))
-  // 白条按还款日算：以前下的单、这个月底前要还的，还了就算这个月的
+  // 白条按还款日算：以前下的分期单、这个月底前要还的，还了就算这个月的（一次还清的留在下单日，不加）
   if (c.byRepay) {
     for (const a of c.accounts.filter((x) => isCredit(x) && !x.is_archived && x.repay_day !== null)) {
       const bill = creditBill(c.pool as Transaction[], a, c.todayYmd)
-      const due = [...bill.rows, ...bill.upcoming].filter((r) => r.due.amount > r.paid && r.due.date <= to && r.tx.date < from)
+      const due = [...bill.rows, ...bill.upcoming].filter((r) => splitsOnRepay(r.tx) && r.due.amount > r.paid && r.due.date <= to && r.tx.date < from)
       const n = due.reduce((s, r) => s + r.due.amount - r.paid, 0)
       if (n) fs.push(c.facts.add({ kind: 'calc', name: `${a.name}这个月要还的旧单`, names: partsOf(a.name), side: 'expense', main: yuanV(n), items: due.map((r) => ({ id: r.tx.id, day: `第${r.due.seq}期`, cents: r.due.amount - r.paid })), note: '以前下的单，还了算在这个月' }))
     }

@@ -1,7 +1,9 @@
 // 甲：白条支出按还款日算（用户 2026-12-09：「类似财报的折旧摊销……9.10 有一个 3000 的花销，分三期，
 // 10.10 还了 1000，那么 9.10 就记为花销 2000，10.10 1000」；问题「过去的月份会跟着变」用户说没关系）。
 //
-// 规则：一笔白条支出，哪笔钱把它还掉了，就算在那笔钱的日子；还没还掉的部分留在下单日。
+// 规则：一笔**分期**的白条支出，哪笔钱把它还掉了，就算在那笔钱的日子；还没还掉的部分留在下单日。
+// **一次还清的单（installments 空或 1）永远留在下单日、原金额**（用户 2026-12-29：「那个功能，只是分期还款才这么做的」；
+// 之前一次还清的也挪，12/19 下的花呗单 1/2 还，整笔跑到 1 月）。判断只走 `splitsOnRepay`。
 // 「哪笔钱还掉了哪一期」完全照白条面板的分法（compute.creditPeriods 的 paidBy），面板上看到的就是统计里算的。
 //
 // 只改「花了多少、算在哪天」，**不改任何一条记录，余额一分不变**：
@@ -24,6 +26,11 @@ export interface RepayOpts {
    * 首页、流水、进阶分析、助手传的是没归档的账户，统计页传的是全部：不统一的话，白条一归档，几页的数就对不上（2026-12-09 审查抓到的）
    */
   credits?: readonly Account[]
+}
+
+/** 这一单开了甲要不要按还款日拆：只有分期的（2 期及以上）。一次还清的留在下单日 */
+export function splitsOnRepay(order: Transaction): boolean {
+  return (order.installments ?? 1) > 1
 }
 
 /** 把 total 分按权重拆开，分到分，零头给权重最大的那几个（最大余数法），和 = total */
@@ -63,11 +70,13 @@ export function repaySplits(book: Transaction[], accounts: Account[], opts: Repa
     for (const p of periods) {
       const o = p.tx
       orderOf.set(o.id, o)
-      const days = byOrder.get(o.id) ?? new Map<string, number>()
-      byOrder.set(o.id, days)
+      // 一次还清的单不进 byOrder：不拆、留在下单日，指定抵它的退款也照旧跟着它回下单日。
+      // 还款差额照旧按这笔钱分给各单的比例定分类（cover 里还是全部的单），记在还款那天
+      const days = splitsOnRepay(o) ? (byOrder.get(o.id) ?? new Map<string, number>()) : null
+      if (days) byOrder.set(o.id, days)
       for (const s of p.paidBy) {
         const day = s.date > o.date ? s.date : o.date
-        days.set(day, (days.get(day) ?? 0) + s.cents)
+        if (days) days.set(day, (days.get(day) ?? 0) + s.cents)
         const c = cover.get(s.src) ?? new Map<string, number>()
         c.set(o.id, (c.get(o.id) ?? 0) + s.cents)
         cover.set(s.src, c)
@@ -75,7 +84,7 @@ export function repaySplits(book: Transaction[], accounts: Account[], opts: Repa
     }
     for (const t of book) {
       if (t.split) continue
-      // 白条支出：按还款日拆开，没还掉的留在下单日
+      // 分期的白条支出：按还款日拆开，没还掉的留在下单日（一次还清的不在 byOrder 里，下面 continue）
       if (t.type === 'expense' && t.account_id === acc.id && t.is_offset !== true) {
         const days = byOrder.get(t.id)
         if (!days) continue
@@ -148,6 +157,7 @@ export function repayCover(book: Transaction[], accounts: readonly Account[]): M
   const out = new Map<string, { order: Transaction; cents: number }[]>()
   for (const acc of accounts.filter(isCredit)) {
     for (const p of creditPeriods(book, acc)) {
+      if (!splitsOnRepay(p.tx)) continue
       for (const s of p.paidBy) {
         if (s.date <= p.tx.date) continue
         const arr = out.get(s.src) ?? []

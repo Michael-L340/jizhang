@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, Transaction } from '../types'
 import { balances, balanceSeries, bucketKeys, creditBill, netBook } from './compute'
-import { repayBook, splitByWeight } from './byRepay'
+import { repayBook, repayCover, splitByWeight } from './byRepay'
 import { bank, keyOf, makeLedger } from './creditLedger.testkit'
 import { addDays } from './date'
 
@@ -87,6 +87,55 @@ describe('甲：余额一分不变（随机乱账 400 份）', () => {
   })
 })
 
+describe('只有分期的单按还款日拆（用户 2026-12-29：「那个功能，只是分期还款才这么做的」）', () => {
+  it('一次还清的单开了甲也原样：日子、金额不变，不拆、不标「计入」（随机乱账 400 份）', () => {
+    let single = 0
+    let movedParts = 0
+    for (let seed = 1; seed <= 400; seed++) {
+      const { acc, book, accounts, interestCat } = ledger(seed)
+      const nb = netBook(book)
+      const rb = repayBook(nb, accounts, { interestCat })
+      for (const t of nb) {
+        if (t.type !== 'expense' || t.account_id !== acc.id || t.is_offset === true || (t.installments ?? 1) > 1) continue
+        single++
+        const same = rb.filter((x) => x.id === t.id || x.split?.id === t.id)
+        if (same.length !== 1 || same[0].date !== t.date || same[0].amount !== t.amount || same[0].split) expect.fail(`种子 ${seed}：一次还清的 ${t.id}（${t.date} ${t.amount}）开了甲变成 ${JSON.stringify(same.map((x) => [x.date, x.amount]))}`)
+      }
+      for (const arr of repayCover(nb, accounts).values())
+        for (const { order } of arr) if ((order.installments ?? 1) <= 1) expect.fail(`种子 ${seed}：还款标了「计入」一次还清的 ${order.id}`)
+      movedParts += rb.filter((t) => t.split?.type === 'expense' && t.date !== t.split.date).length
+    }
+    expect(single).toBeGreaterThan(1000)
+    expect(movedParts).toBeGreaterThan(100) // 分期的照旧拆
+  })
+
+  const hb: Account = { id: 'hb', name: '花呗', kind: 'credit', sort: 6, is_archived: false, repay_day: 8, facade_offset: null, defer_after_repay: null }
+  const tx = (o: Partial<Transaction>): Transaction => ({ id: 'buy', date: '2026-12-19', type: 'expense', amount: 30000, account_id: hb.id, to_account_id: null, category_id: 'food', note: null, installments: null, settles: null, hidden: null, is_offset: null, created_at: `${o.date ?? '2026-12-19'}T10:00:00.000Z`, ...o })
+  const repay = (amount: number, o: Partial<Transaction> = {}) => tx({ id: 'rp', date: '2027-01-02', type: 'transfer', amount, account_id: bank.id, to_account_id: hb.id, category_id: null, ...o })
+  const days = (txs: Transaction[]) => repayBook(txs, [bank, hb]).filter((t) => t.type === 'expense').map((t) => [t.date, t.amount])
+
+  it('12/19 花呗 300 一次还清、1/2 还款：一直算在 12/19（勾不勾这一单都一样）', () => {
+    expect(days([tx({})])).toEqual([['2026-12-19', 30000]])
+    expect(days([tx({}), repay(30000)])).toEqual([['2026-12-19', 30000]])
+    expect(days([tx({}), repay(30000, { settles: ['buy'] })])).toEqual([['2026-12-19', 30000]])
+    expect(days([tx({ installments: 1 }), repay(30000)])).toEqual([['2026-12-19', 30000]])
+  })
+
+  it('同样 300 分三期、1/2 还了第一期：12/19 留 200，1/2 算 100', () => {
+    expect(days([tx({ installments: 3 }), repay(10000)])).toEqual([['2026-12-19', 20000], ['2027-01-02', 10000]])
+  })
+
+  it('开关来回开关：不改传进来的账本，关掉再打开和一直开着一样', () => {
+    const raw = [tx({ installments: 3 }), tx({ id: 'one', date: '2026-12-20' }), repay(40000)]
+    const before = JSON.stringify(raw)
+    const on1 = repayBook(netBook(raw), [bank, hb])
+    expect(JSON.stringify(raw)).toBe(before)
+    const off = netBook(raw)
+    expect(off.filter((t) => t.type === 'expense').map((t) => [t.date, t.amount])).toEqual([['2026-12-19', 30000], ['2026-12-20', 30000]])
+    expect(repayBook(netBook(raw), [bank, hb])).toEqual(on1)
+  })
+})
+
 describe('用户举的例子', () => {
   const hb: Account = { id: 'hb', name: '花呗', kind: 'credit', sort: 6, is_archived: false, repay_day: 8, facade_offset: null, defer_after_repay: null }
   const accounts = [bank, hb]
@@ -107,10 +156,10 @@ describe('用户举的例子', () => {
     expect(byMonth(all)).toEqual({ '2026-09': 300000 })
   })
 
-  it('勾了 A10 B12 C8 共 30，实际扣 29、差额「不用还了」：那天算花了 29；指名算在 C 上就是 C 少 1', () => {
-    const a = tx({ id: 'A', amount: 1000, category_id: 'a', date: '2026-11-20' })
-    const b = tx({ id: 'B', amount: 1200, category_id: 'b', date: '2026-11-21' })
-    const c = tx({ id: 'C', amount: 800, category_id: 'c', date: '2026-11-22' })
+  it('勾了分期的 A10 B12 C8 共 30，实际扣 29、差额「不用还了」：那天算花了 29；指名算在 C 上就是 C 少 1', () => {
+    const a = tx({ id: 'A', amount: 1000, category_id: 'a', date: '2026-11-20', installments: 2 })
+    const b = tx({ id: 'B', amount: 1200, category_id: 'b', date: '2026-11-21', installments: 2 })
+    const c = tx({ id: 'C', amount: 800, category_id: 'c', date: '2026-11-22', installments: 2 })
     const r = repay('R', '2026-12-08', 2900, { settles: ['A', 'B', 'C'] })
     const d = (settles: string[]) => tx({ id: 'D', date: '2026-12-08', type: 'adjust', amount: 100, category_id: null, settles })
     const day = (txs: Transaction[]) => {
@@ -122,20 +171,29 @@ describe('用户举的例子', () => {
     expect(Object.values(prop).reduce((s, x) => s + x, 0)).toBe(2900)
     expect(prop).toEqual({ a: 1000 - 33, b: 1200 - 40, c: 800 - 27 })
     expect(day(repayBook([a, b, c, r, d(['R', 'C'])], accounts))).toEqual({ a: 1000, b: 1200, c: 700 })
+    // 一次还清的 A B C：三单留在下单日，还款那天只有差额（照旧按比例 / 指名定分类）
+    const one = [a, b, c].map((x) => ({ ...x, installments: null }))
+    const all = (txs: Transaction[]) => txs.filter((t) => t.type === 'expense').map((t) => [t.category_id, t.date, t.amount])
+    expect(all(repayBook([...one, r, d(['R'])], accounts))).toEqual([['a', '2026-11-20', 1000], ['b', '2026-11-21', 1200], ['c', '2026-11-22', 800], ['a', '2026-12-08', -33], ['b', '2026-12-08', -40], ['c', '2026-12-08', -27]])
+    expect(day(repayBook([...one, r, d(['R', 'C'])], accounts))).toEqual({ c: -100 })
   })
 
   it('扣了 31（多 1 元利息）：设了「利息 / 手续费」分类就整笔算到那里，没设按比例算进那几单', () => {
-    const a = tx({ id: 'A', amount: 3000, category_id: 'a', date: '2026-11-20' })
+    const a = tx({ id: 'A', amount: 3000, category_id: 'a', date: '2026-11-20', installments: 2 })
     const r = repay('R', '2026-12-08', 3100, { settles: ['A'] })
     const d = tx({ id: 'D', date: '2026-12-08', type: 'adjust', amount: -100, category_id: null, settles: ['R'] })
     const cats = (txs: Transaction[]) => txs.filter((t) => t.type === 'expense').map((t) => [t.category_id, t.date, t.amount])
     expect(cats(repayBook([a, r, d], accounts, { interestCat: 'fee' }))).toEqual([['a', '2026-12-08', 3000], ['fee', '2026-12-08', 100]])
     expect(cats(repayBook([a, r, d], accounts))).toEqual([['a', '2026-12-08', 3000], ['a', '2026-12-08', 100]])
+    // 一次还清的 A：留在下单日，利息照旧算在还款那天
+    const one = { ...a, installments: null }
+    expect(cats(repayBook([one, r, d], accounts, { interestCat: 'fee' }))).toEqual([['a', '2026-11-20', 3000], ['fee', '2026-12-08', 100]])
+    expect(cats(repayBook([one, r, d], accounts))).toEqual([['a', '2026-11-20', 3000], ['a', '2026-12-08', 100]])
   })
 
   it('没还的一直留在下单日；先多还了、后来才下单的，算在下单日（不能早于买东西那天）', () => {
     const early = repay('R0', '2026-09-01', 50000)
-    const buy = tx({ id: 'buy', amount: 80000 })
+    const buy = tx({ id: 'buy', amount: 80000, installments: 2 })
     const days = repayBook([early, buy], accounts).filter((t) => t.type === 'expense').map((t) => [t.date, t.amount])
     expect(days).toEqual([['2026-09-10', 80000]])
   })
